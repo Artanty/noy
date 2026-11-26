@@ -1,5 +1,27 @@
 # DECISIONS.md
 
+## Plan (2026-11-20) - thru v3.1: cosmetic path label /thru/<label>
+
+- User wants distinct names in the browser network console: `/thru/thru-get-items` instead
+  of a wall of identical `/thru`. Label is DISPLAY-ONLY — server ignores it; target/method/
+  headers/body still come from query params / POST body exactly as before. No target host in
+  the label for now (user's call). Bare /thru keeps working.
+- Plan: in feat thru v3 py, add `/thru/<label>` route (GET|POST, provide_automatic_options=False)
+  delegating to the same thru() handler + explicit OPTIONS label route reusing preflight;
+  docs/thru.md section; tests (GET/POST/OPTIONS via label == bare behavior); vendor
+  byte-identical to noy/back/thru.py; run pytest. NOT deployed.
+
+## Result (2026-11-20) - thru v3.1 label route
+
+- feat thru v3 py: `/thru/<label>` GET|POST route delegates to the same `thru()` handler
+  (label ignored) + `OPTIONS /thru/<label>` reusing preflight; docstring + docs/thru.md
+  (v3.1 section + version entry). 4 new tests (labeled GET/POST, missing target 400,
+  labeled preflight) — 77/77 feat tests pass. Vendored byte-identical to noy/back/thru.py,
+  import-checked in noy venv.
+- Browser usage: `/thru/thru-get-items?target=https://site.com/category/get-items` (label
+  = "thru-" + last target path segment; no host per user's call). Bare /thru unchanged.
+- NOT deployed — noy.twc1.net runs deployed thru until a `-d` commit (user's call).
+
 ## Plan (2026-11-19, 3) - thru v1.2: rename POST body props to target* prefix
 
 - User wants POST /thru JSON body props named for what they describe: `target`,
@@ -455,3 +477,10 @@ the body arrives. Needs noy's -d (user).
   targetBody '{"code":"464913",...}' → echo received the FULL body + content-type.
 - NOT deployed — needs noy's -d (user's call). After it, chat.twc1.net verify
   should pass with no other changes (chat/web redeploy NOT needed).
+- /wake-and-call (2026-11-27): flow (Vercel 10s ceiling) cold-safe deferral —
+  GET /wake-and-call?target=&callback=&body=&maxWaitMs= wakes target with the
+  usual wake_server strategies, then POSTs callback with body as JSON (15s
+  timeout). Caller is fire-and-forget (flow aborts its side after the send
+  window); noy is the long-waiting party. Secrets ride in the BODY — the query
+  string lands in the VH access log. 504 wake-budget-out, 502 callback-failed.
+  Needs noy -d (deploy order: noy → stat → flow).

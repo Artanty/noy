@@ -6,6 +6,7 @@ Run: `python app.py` (listens on HOST:PORT from .env, default 0.0.0.0:3211).
 """
 from pathlib import Path
 
+import requests as requests_lib
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 
@@ -88,6 +89,7 @@ def index():
 <ul>
   <li><a href="/healthz">/healthz</a> — liveness</li>
   <li><a href="/wake">/wake</a> — wake WAKE_TARGET (feat wake-up via /make-wake-request)</li>
+  <li>/wake-and-call — wake ?target= then POST ?callback= (flow cold-safe deferral)</li>
   <li><a href="/thru">/thru</a> — feat thru pass-through (FEAT_THRU={'on' if FEAT_THRU else 'off'})</li>
 </ul>
 <script src="{FEAT_URL}/version-display/v4/js-web/"></script>
@@ -146,6 +148,51 @@ def make_wake_request():
         return jsonify({"request": "failed", "error": f"Server did not wake up within {max_wait_ms}ms", "wake": report}), 504
     print(f"✅ SUCCESS: app={app_label} {target} awake in {round(report['elapsedMs'] / 1000)}s, {report['attempts']} check(s)")
     return jsonify({"request": "completed", "wake": report})
+
+
+@app.get("/wake-and-call")
+def wake_and_call():
+    """flow (Vercel, 10s ceiling) variant of /wake: wake ?target=, then perform a
+    callback request once awake. The caller fires this fire-and-forget and is gone
+    long before the wake completes — noy is the long-waiting party.
+
+    Params: target (required), callback (required http(s) URL — POSTed with ?body=
+    as JSON, secrets belong in the body, not this query string), maxWaitMs.
+    200 {awake, wake, callback: {status, body}}; 504 when the wake budget runs
+    out; 502 when awake but the callback failed."""
+    target = request.args.get("target")
+    callback = request.args.get("callback")
+    if not target or not callback:
+        return jsonify({"error": 'Missing "target" or "callback" query param'}), 400
+    if not callback.startswith(("http://", "https://")):
+        return jsonify({"error": '"callback" must be an http(s) URL'}), 400
+    body = request.args.get("body")
+    max_wait_ms = request.args.get("maxWaitMs", type=int) or WAKE_TOTAL_WAIT_MS
+
+    print("wake-and-call target={} callback={} budget={}ms".format(target, callback, max_wait_ms))
+    report = wake_server(
+        target,
+        total_wait_ms=max_wait_ms,
+        probe_pause_ms=WAKE_PROBE_PAUSE_MS,
+        check_timeout_ms=WAKE_CHECK_TIMEOUT_MS,
+    )
+    report["target"] = target
+    if not report["awake"]:
+        print("❌ FAILURE: wake-and-call did not wake {} within {}ms".format(target, max_wait_ms))
+        return jsonify({"awake": False, "error": "Server did not wake up within {}ms".format(max_wait_ms), "wake": report}), 504
+
+    try:
+        r = requests_lib.post(
+            callback,
+            data=body.encode("utf-8") if body is not None else None,
+            headers={"Content-Type": "application/json"},
+            timeout=15,
+        )
+        print("↩️ wake-and-call callback {} → {}".format(callback, r.status_code))
+        return jsonify({"awake": True, "wake": report, "callback": {"status": r.status_code, "body": r.text[:500]}})
+    except requests_lib.RequestException as err:
+        print("❌ wake-and-call callback failed: {}".format(err))
+        return jsonify({"awake": True, "wake": report, "callback": {"error": str(err)}}), 502
 
 
 if __name__ == "__main__":
