@@ -24,11 +24,15 @@ absolute-path reference works from any tool.
 ## Project quirks (environment)
 
 - Since 2026-11-16 `back/` is a Python service (Flask + requests + dotenv, modeled on
-  `../plst/back` but simplified): ONE function — `GET /wake` wakes the render.com backend
-  (`WAKE_TARGET` env or `?target=`) and waits until it is up. Run: `python app.py`
-  (default port 3211, venv in `back/venv/`). No DB, no history, no stat events.
+  `../plst/back` but simplified): wakes sleeping backends (`GET /wake`,
+  `/make-wake-request`, `/wake-and-call`) and optionally mounts feat `thru` (`FEAT_THRU`).
+  Run: `python app.py` (default port 3211, venv in `back/venv/`). No DB, no history, no
+  stat events.
+- Safe API v2 envs (2026-12-01): `HST_PORT`, `HST_API_PREFIX`, `PRJ_HOST`,
+  `PRJ_WAKE_TARGET`, `PRJ_WAKE_*`, `FEAT_THRU`, `FEAT_URL` (unprefixed local fallbacks in
+  `back/config.py`).
 - The old Node build (Express + axios, controllers as class-instance singletons, DB +
   history + stat) is kept as behavioral reference in `back-nodejs-backup/` — not deployed.
-- Deploy target (2026-11-15): Timeweb virtual hosting — always awake, no execution-time
-  cap. Earlier targets were Vercel (Hobby function timeout caps the synchronous wake) and
-  Render (sleeping-proxy problem) — both abandoned; see DECISIONS.md.
+- Deploy target (2026-12-01): Timeweb VDS (systemd `venv/bin/python app.py` behind nginx
+  prefix `HST_API_PREFIX=/noy`, via `serf` `deploy_v2.yml` VDS python branch). Earlier
+  targets were Vercel, Render, and Timeweb shared hosting (VH) — see DECISIONS.md.

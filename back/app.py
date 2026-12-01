@@ -16,6 +16,7 @@ from flask import Flask, jsonify, request
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from config import (  # noqa: E402  (after load_dotenv)
+    API_PREFIX,
     FEAT_THRU,
     FEAT_URL,
     HOST,
@@ -28,6 +29,35 @@ from config import (  # noqa: E402  (after load_dotenv)
 from wake import wake_server  # noqa: E402
 
 app = Flask(__name__)
+
+
+class PrefixMiddleware:
+    """Strip HST_API_PREFIX (e.g. '/noy' behind VDS nginx) from incoming PATH_INFO."""
+
+    def __init__(self, wsgi_app, prefix):
+        self.wsgi_app = wsgi_app
+        self.prefix = prefix
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        if path == self.prefix or path.startswith(self.prefix + "/"):
+            environ["SCRIPT_NAME"] = environ.get("SCRIPT_NAME", "") + self.prefix
+            environ["PATH_INFO"] = path[len(self.prefix):] or "/"
+            return self.wsgi_app(environ, start_response)
+        body = b'{"error":"Not found"}'
+        start_response(
+            "404 Not Found",
+            [
+                ("Content-Type", "application/json"),
+                ("Content-Length", str(len(body))),
+                ("Access-Control-Allow-Origin", "*"),
+            ],
+        )
+        return [body]
+
+
+if API_PREFIX:
+    app.wsgi_app = PrefixMiddleware(app.wsgi_app, API_PREFIX)
 
 # feat thru feature (backend-thru slot, vendored thru.py from
 # feat/back/features/thru/v3/py/): ONLY under FEAT_THRU=true does this app gain the
@@ -87,13 +117,13 @@ def index():
 <h1>noy@back</h1>
 <p>wakes render.com backends and passes requests through.</p>
 <ul>
-  <li><a href="/healthz">/healthz</a> — liveness</li>
-  <li><a href="/wake">/wake</a> — wake WAKE_TARGET (feat wake-up via /make-wake-request)</li>
-  <li>/wake-and-call — wake ?target= then POST ?callback= (flow cold-safe deferral)</li>
-  <li><a href="/thru">/thru</a> — feat thru pass-through (FEAT_THRU={'on' if FEAT_THRU else 'off'})</li>
+  <li><a href="{API_PREFIX}/healthz">{API_PREFIX}/healthz</a> — liveness</li>
+  <li><a href="{API_PREFIX}/wake">{API_PREFIX}/wake</a> — wake PRJ_WAKE_TARGET (feat wake-up via {API_PREFIX}/make-wake-request)</li>
+  <li>{API_PREFIX}/wake-and-call — wake ?target= then POST ?callback= (flow cold-safe deferral)</li>
+  <li><a href="{API_PREFIX}/thru">{API_PREFIX}/thru</a> — feat thru pass-through (FEAT_THRU={'on' if FEAT_THRU else 'off'})</li>
 </ul>
 <script src="{FEAT_URL}/version-display/v4/js-web/"></script>
-<span class="badge-host"><deploy-info src="/version.json" manifest="{FEAT_URL}/manifest.json"></deploy-info></span>
+<span class="badge-host"><deploy-info src="{API_PREFIX}/version.json" manifest="{FEAT_URL}/manifest.json"></deploy-info></span>
 </body>
 </html>"""
 
