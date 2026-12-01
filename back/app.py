@@ -96,6 +96,7 @@ def version_json():
     return jsonify({"version": _version(), "project": "noy", "namespace": "back"})
 
 
+
 @app.get("/")
 def index():
     """Simple back page: what this service is + the feat version-display badge."""
