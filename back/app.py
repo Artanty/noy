@@ -92,6 +92,7 @@ def _version():
 
 
 
+
 @app.get("/version.json")
 def version_json():
     return jsonify({"version": _version(), "project": "noy", "namespace": "back"})
