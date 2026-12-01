@@ -98,6 +98,7 @@ def version_json():
 
 
 
+
 @app.get("/")
 def index():
     """Simple back page: what this service is + the feat version-display badge."""
