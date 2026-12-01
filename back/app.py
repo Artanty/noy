@@ -91,6 +91,7 @@ def _version():
     return match.group(1) if match else "0.0.0"
 
 
+
 @app.get("/version.json")
 def version_json():
     return jsonify({"version": _version(), "project": "noy", "namespace": "back"})
