@@ -62,3 +62,20 @@ FEAT_THRU = os.environ.get("FEAT_THRU", "").strip().lower() == "true"
 
 # feat host serving the web-component bundles for the '/' page (version-display badge).
 FEAT_URL = (os.environ.get("FEAT_URL") or "https://feat.twc1.net").rstrip("/")
+
+# noy@web storage: Timeweb MySQL. DB_* rows enable the /api CRUD + secrets
+# endpoints (app.py skips them entirely when DB_HOST/DB_DATABASE are unset).
+# PRJ_DB_* fallbacks: safe's deploy writes the project's static DB fields as
+# PRJ_DB_HOST/_DATABASE/_USERNAME/_PASSWORD (v2 entity prefixes).
+DB_HOST = (os.environ.get("DB_HOST") or os.environ.get("PRJ_DB_HOST") or "").strip()
+DB_PORT = _int("DB_PORT", 0) or _int("PRJ_DB_PORT", 3306)
+DB_DATABASE = (os.environ.get("DB_DATABASE") or os.environ.get("PRJ_DB_DATABASE") or "").strip()
+DB_USER = (
+    os.environ.get("DB_USERNAME") or os.environ.get("DB_USER") or os.environ.get("PRJ_DB_USERNAME") or ""
+).strip()
+DB_PASSWORD = os.environ.get("DB_PASSWORD") or os.environ.get("PRJ_DB_PASSWORD") or ""
+
+# Bearer token gating GET/PUT /api/secrets (real secret values). Unset = the
+# secrets API answers 503 (secret values cannot be read back at all).
+NOY_SECRETS_TOKEN = (os.environ.get("NOY_SECRETS_TOKEN") or "").strip()
+

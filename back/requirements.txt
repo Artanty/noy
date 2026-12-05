@@ -1,3 +1,4 @@
 flask>=2.0
 requests>=2.27
 python-dotenv>=0.20
+pymysql>=1.0

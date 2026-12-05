@@ -1,0 +1,29 @@
+/* noy@web — dark monospace, matching noy@back's index page */
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  color: #ddd;
+  background: #1c1c1c;
+}
+
+input, select, textarea, button {
+  font: inherit;
+  color: inherit;
+  background: #232323;
+  border: 1px solid #333;
+  border-radius: 4px;
+  padding: 5px 8px;
+}
+input:focus, select:focus, textarea:focus { outline: 1px solid #4d9fff; }
+button { cursor: pointer; background: #2a2a2a; }
+button:hover { background: #333; }
+button:disabled { opacity: 0.5; cursor: default; }
+a { color: #4d9fff; text-decoration: none; }
+
+button.mini { padding: 1px 7px; font-size: 12px; }
+button.mini.danger:hover { background: #5a2626; }
+button.add { margin: 4px 0; font-size: 12px; color: #4d9fff; }
+button.save { background: #2c3a4d; }

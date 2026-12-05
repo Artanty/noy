@@ -17,6 +17,8 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from config import (  # noqa: E402  (after load_dotenv)
     API_PREFIX,
+    DB_DATABASE,
+    DB_HOST,
     FEAT_THRU,
     FEAT_URL,
     HOST,
@@ -67,13 +69,34 @@ if FEAT_THRU:
 
     app.register_blueprint(thru_bp)
 
+# noy@web storage API (MySQL CRUD for collections/envs/secrets): mounted only
+# when DB rows are configured; db.migrate() creates the tables on boot.
+if DB_HOST and DB_DATABASE:
+    import db
+
+    db.migrate()
+
+    from api import api_bp
+
+    app.register_blueprint(api_bp)
+
 
 @app.after_request
 def add_cors(response):
     # browser consumers call /wake cross-origin — without this header the response is
     # blocked and the wake dies as "noy unreachable" (the exact bug fixed 2026-11-15)
     response.headers["Access-Control-Allow-Origin"] = "*"
+    # noy@web lives on a separate origin: JSON bodies + the secrets bearer token
+    # trigger CORS preflights on /api — without these the OPTIONS check fails
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
     return response
+
+
+@app.route("/api/<path:_any>", methods=["OPTIONS"])
+def api_options(_any):
+    """Explicit preflight answer for the /api CRUD surface."""
+    return "", 204
 
 
 @app.get("/healthz")
@@ -127,6 +150,7 @@ def index():
   <li><a href="{API_PREFIX}/wake">{API_PREFIX}/wake</a> — wake PRJ_WAKE_TARGET (feat wake-up via {API_PREFIX}/make-wake-request)</li>
   <li>{API_PREFIX}/wake-and-call — wake ?target= then POST ?callback= (flow cold-safe deferral)</li>
   <li><a href="{API_PREFIX}/thru">{API_PREFIX}/thru</a> — feat thru pass-through (FEAT_THRU={'on' if FEAT_THRU else 'off'})</li>
+  <li>{API_PREFIX}/api — noy@web CRUD + secrets (MySQL storage {'on' if DB_HOST and DB_DATABASE else 'off'})</li>
 </ul>
 <script src="{FEAT_URL}/version-display/v4/js-web/"></script>
 <span class="badge-host"><deploy-info src="{API_PREFIX}/version.json" manifest="{FEAT_URL}/manifest.json"></deploy-info></span>

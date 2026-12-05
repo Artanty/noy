@@ -1,0 +1,276 @@
+"""noy@web CRUD API — collections / requests / envs / env vars + secrets.
+
+JSON blueprint mounted under /api (the HST_API_PREFIX, e.g. '/noy', is stripped
+by PrefixMiddleware). Secret VALUES are never returned here — /api/secrets is a
+separate endpoint behind a bearer token (NOY_SECRETS_TOKEN): urls and other
+non-secret vars are low-sensitivity CRUD, secrets get the stronger auth check.
+"""
+import functools
+import json
+
+from flask import Blueprint, jsonify, request
+
+import db
+from config import NOY_SECRETS_TOKEN
+
+api_bp = Blueprint("api", __name__, url_prefix="/api")
+
+METHODS = ("GET", "POST")
+
+
+def _json_body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else None
+
+
+def _bad(msg, code=400):
+    return jsonify({"error": msg}), code
+
+
+# ── collections ──────────────────────────────────────────────────────────────
+
+@api_bp.get("/collections")
+def list_collections():
+    cols = db.query("SELECT * FROM collections ORDER BY pos, id")
+    reqs = db.query("SELECT * FROM http_requests ORDER BY pos, id")
+    by_col = {}
+    for row in reqs:
+        by_col.setdefault(row["collection_id"], []).append(db.row_to_request(row))
+    return jsonify([
+        {"id": c["id"], "name": c["name"], "pos": c["pos"], "requests": by_col.get(c["id"], [])}
+        for c in cols
+    ])
+
+
+@api_bp.post("/collections")
+def create_collection():
+    data = _json_body() or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return _bad('"name" is required')
+    cid = db.execute("INSERT INTO collections (name, pos) VALUES (%s, %s)", (name, int(data.get("pos") or 0)))
+    return jsonify({"id": cid, "name": name, "pos": int(data.get("pos") or 0), "requests": []}), 201
+
+
+@api_bp.put("/collections/<int:cid>")
+def update_collection(cid):
+    data = _json_body() or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return _bad('"name" is required')
+    db.execute("UPDATE collections SET name = %s WHERE id = %s", (name, cid))
+    return jsonify({"id": cid, "name": name})
+
+
+@api_bp.delete("/collections/<int:cid>")
+def delete_collection(cid):
+    db.execute("DELETE FROM collections WHERE id = %s", (cid,))
+    return jsonify({"ok": True})
+
+
+# ── requests ─────────────────────────────────────────────────────────────────
+
+def _clean_request(data, partial=False):
+    out = {}
+    if not partial or "name" in data:
+        out["name"] = (data.get("name") or "").strip()
+        if not out["name"]:
+            return None, '"name" is required'
+    if not partial or "method" in data:
+        method = (data.get("method") or "GET").upper()
+        if method not in METHODS:
+            return None, '"method" must be GET or POST'
+        out["method"] = method
+    if not partial or "url" in data:
+        out["url"] = data.get("url") or ""
+    if not partial or "headers" in data:
+        headers = data.get("headers")
+        if headers is None:
+            out["headers"] = []
+        elif isinstance(headers, list) and all(
+            isinstance(h, dict) and isinstance(h.get("key"), str) and isinstance(h.get("value"), str)
+            for h in headers
+        ):
+            out["headers"] = headers
+        else:
+            return None, '"headers" must be a list of {key, value}'
+    if not partial or "body" in data:
+        out["body"] = str(data.get("body") or "")
+    if not partial or "pos" in data:
+        out["pos"] = int(data.get("pos") or 0)
+    return out, None
+
+
+@api_bp.post("/collections/<int:cid>/requests")
+def create_request(cid):
+    if not db.query("SELECT id FROM collections WHERE id = %s", (cid,), one=True):
+        return _bad("collection not found", 404)
+    data = _json_body() or {}
+    clean, err = _clean_request(data)
+    if err:
+        return _bad(err)
+    rid = db.execute(
+        "INSERT INTO http_requests (collection_id, name, method, url, headers, body, pos)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (cid, clean["name"], clean["method"], clean["url"],
+         json.dumps(clean["headers"]), clean["body"], clean["pos"]),
+    )
+    row = db.query("SELECT * FROM http_requests WHERE id = %s", (rid,), one=True)
+    return jsonify(db.row_to_request(row)), 201
+
+
+@api_bp.put("/requests/<int:rid>")
+def update_request(rid):
+    data = _json_body() or {}
+    clean, err = _clean_request(data, partial=True)
+    if err:
+        return _bad(err)
+    if not clean:
+        return _bad("nothing to update")
+    sets, args = [], []
+    for col in ("name", "method", "url", "body", "pos"):
+        if col in clean:
+            sets.append(f"{col} = %s")
+            args.append(clean[col])
+    if "headers" in clean:
+        sets.append("headers = %s")
+        args.append(json.dumps(clean["headers"]))
+    args.append(rid)
+    db.execute(f"UPDATE http_requests SET {', '.join(sets)} WHERE id = %s", tuple(args))
+    row = db.query("SELECT * FROM http_requests WHERE id = %s", (rid,), one=True)
+    if not row:
+        return _bad("request not found", 404)
+    return jsonify(db.row_to_request(row))
+
+
+@api_bp.delete("/requests/<int:rid>")
+def delete_request(rid):
+    db.execute("DELETE FROM http_requests WHERE id = %s", (rid,))
+    return jsonify({"ok": True})
+
+
+# ── envs + vars (secret values redacted) ─────────────────────────────────────
+
+@api_bp.get("/envs")
+def list_envs():
+    envs = db.query("SELECT * FROM envs ORDER BY id")
+    for e in envs:
+        e["vars"] = [db.row_to_env_var(v) for v in db.query(
+            "SELECT * FROM env_vars WHERE env_id = %s ORDER BY `key`", (e["id"],))]
+    return jsonify([{"id": e["id"], "name": e["name"], "vars": e["vars"]} for e in envs])
+
+
+@api_bp.post("/envs")
+def create_env():
+    data = _json_body() or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return _bad('"name" is required')
+    try:
+        eid = db.execute("INSERT INTO envs (name) VALUES (%s)", (name,))
+    except Exception:
+        return _bad("env already exists", 409)
+    return jsonify({"id": eid, "name": name, "vars": []}), 201
+
+
+@api_bp.put("/envs/<int:eid>")
+def update_env(eid):
+    data = _json_body() or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return _bad('"name" is required')
+    try:
+        db.execute("UPDATE envs SET name = %s WHERE id = %s", (name, eid))
+    except Exception:
+        return _bad("env already exists", 409)
+    return jsonify({"id": eid, "name": name})
+
+
+@api_bp.delete("/envs/<int:eid>")
+def delete_env(eid):
+    db.execute("DELETE FROM envs WHERE id = %s", (eid,))
+    return jsonify({"ok": True})
+
+
+@api_bp.put("/envs/<int:eid>/vars")
+def put_env_vars(eid):
+    """Replace the full var list for an env. Secret rows carry the real value
+    ONLY here on write; reads (GET /api/envs) redact them. Write of a secret
+    value does not require the token — the browser UI holds the token only to
+    READ secrets back; a compromise of write access cannot leak existing
+    secrets. (Reads of values are the sensitive direction.)"""
+    if not db.query("SELECT id FROM envs WHERE id = %s", (eid,), one=True):
+        return _bad("env not found", 404)
+    data = _json_body() or {}
+    rows = data.get("vars")
+    if not isinstance(rows, list):
+        return _bad('"vars" must be a list')
+    clean = []
+    for r in rows:
+        if not isinstance(r, dict) or not isinstance(r.get("key"), str) or not r["key"].strip():
+            return _bad('each var needs a string "key"')
+        value = r.get("value")
+        # value=null on a secret row = "unchanged" (GET /api/envs redacts secrets,
+        # so the UI round-trips null for untouched secret inputs) - keep the
+        # stored value instead of blanking it.
+        clean.append((r["key"].strip(), value if isinstance(value, str) else None, 1 if r.get("isSecret") else 0))
+    old_secret_values = {r["key"]: r["value"] for r in db.query(
+        "SELECT `key`, value FROM env_vars WHERE env_id = %s AND is_secret = 1", (eid,))}
+    db.execute("DELETE FROM env_vars WHERE env_id = %s", (eid,))
+    for key, value, is_secret in clean:
+        if value is None:
+            value = old_secret_values.get(key, "") if is_secret else ""
+        db.execute(
+            "INSERT INTO env_vars (env_id, `key`, value, is_secret) VALUES (%s, %s, %s, %s)",
+            (eid, key, value, is_secret),
+        )
+    env = db.query("SELECT * FROM envs WHERE id = %s", (eid,), one=True)
+    env["vars"] = [db.row_to_env_var(v) for v in db.query(
+        "SELECT * FROM env_vars WHERE env_id = %s ORDER BY `key`", (eid,))]
+    return jsonify({"id": env["id"], "name": env["name"], "vars": env["vars"]})
+
+
+# ── secrets (stronger auth) ──────────────────────────────────────────────────
+
+def secrets_auth(view):
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        if not NOY_SECRETS_TOKEN:
+            return _bad("secrets API disabled (NOY_SECRETS_TOKEN is not set)", 503)
+        auth = request.headers.get("Authorization", "")
+        if auth != f"Bearer {NOY_SECRETS_TOKEN}":
+            return _bad("invalid secrets token", 401)
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
+@api_bp.get("/secrets")
+@secrets_auth
+def get_secrets():
+    """All secret values as { "<envId>:<key>": value } (bearer-token gated)."""
+    rows = db.query("SELECT env_id, `key`, value FROM env_vars WHERE is_secret = 1")
+    return jsonify({f"{r['env_id']}:{r['key']}": r["value"] or "" for r in rows})
+
+
+@api_bp.put("/secrets")
+@secrets_auth
+def put_secrets():
+    """Upsert secret values { "<envId>:<key>": value }; the var row must already
+    exist and be flagged secret (vars themselves are managed via /api/envs)."""
+    data = _json_body() or {}
+    updated = 0
+    for ref, value in (data or {}).items():
+        try:
+            env_id, key = ref.split(":", 1)
+            env_id = int(env_id)
+        except ValueError:
+            return _bad(f'bad secret ref "{ref}" (expected "<envId>:<key>")')
+        if not isinstance(value, str):
+            return _bad(f'bad value for "{ref}" (must be string)')
+        db.execute(
+            "UPDATE env_vars SET value = %s WHERE env_id = %s AND `key` = %s AND is_secret = 1",
+            (value, env_id, key),
+        )
+        updated += 1
+    return jsonify({"ok": True, "updated": updated})
