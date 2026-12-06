@@ -31,6 +31,7 @@ def _bad(msg, code=400):
 
 @api_bp.get("/collections")
 def list_collections():
+    """List all collections with their saved requests (ordered)."""
     cols = db.query("SELECT * FROM collections ORDER BY pos, id")
     reqs = db.query("SELECT * FROM http_requests ORDER BY pos, id")
     by_col = {}
@@ -44,6 +45,7 @@ def list_collections():
 
 @api_bp.post("/collections")
 def create_collection():
+    """Create a collection: {"name"} → 201 {id, name, pos, requests: []}."""
     data = _json_body() or {}
     name = (data.get("name") or "").strip()
     if not name:
@@ -54,6 +56,7 @@ def create_collection():
 
 @api_bp.put("/collections/<int:cid>")
 def update_collection(cid):
+    """Rename a collection: {"name"} → 200 {id, name}."""
     data = _json_body() or {}
     name = (data.get("name") or "").strip()
     if not name:
@@ -64,6 +67,7 @@ def update_collection(cid):
 
 @api_bp.delete("/collections/<int:cid>")
 def delete_collection(cid):
+    """Delete a collection and (cascade) all its requests → {"ok": true}."""
     db.execute("DELETE FROM collections WHERE id = %s", (cid,))
     return jsonify({"ok": True})
 
@@ -103,6 +107,7 @@ def _clean_request(data, partial=False):
 
 @api_bp.post("/collections/<int:cid>/requests")
 def create_request(cid):
+    """Create a saved request in a collection: {name, method(get|post), url, headers[{key,value}], body} → 201 row."""
     if not db.query("SELECT id FROM collections WHERE id = %s", (cid,), one=True):
         return _bad("collection not found", 404)
     data = _json_body() or {}
@@ -121,6 +126,7 @@ def create_request(cid):
 
 @api_bp.put("/requests/<int:rid>")
 def update_request(rid):
+    """Partial-update a saved request (any of name/method/url/headers/body) → 200 row."""
     data = _json_body() or {}
     clean, err = _clean_request(data, partial=True)
     if err:
@@ -145,6 +151,7 @@ def update_request(rid):
 
 @api_bp.delete("/requests/<int:rid>")
 def delete_request(rid):
+    """Delete a saved request → {"ok": true}."""
     db.execute("DELETE FROM http_requests WHERE id = %s", (rid,))
     return jsonify({"ok": True})
 
@@ -153,6 +160,7 @@ def delete_request(rid):
 
 @api_bp.get("/envs")
 def list_envs():
+    """List envs with their vars; secret VALUES redacted to {secret: true, value: null}."""
     envs = db.query("SELECT * FROM envs ORDER BY id")
     for e in envs:
         e["vars"] = [db.row_to_env_var(v) for v in db.query(
@@ -162,6 +170,7 @@ def list_envs():
 
 @api_bp.post("/envs")
 def create_env():
+    """Create an env: {"name"} (dev, prod, …) → 201 {id, name, vars: []}."""
     data = _json_body() or {}
     name = (data.get("name") or "").strip()
     if not name:
@@ -175,6 +184,7 @@ def create_env():
 
 @api_bp.put("/envs/<int:eid>")
 def update_env(eid):
+    """Rename an env: {"name"} → 200 {id, name}."""
     data = _json_body() or {}
     name = (data.get("name") or "").strip()
     if not name:
@@ -188,6 +198,7 @@ def update_env(eid):
 
 @api_bp.delete("/envs/<int:eid>")
 def delete_env(eid):
+    """Delete an env and (cascade) all its vars → {"ok": true}."""
     db.execute("DELETE FROM envs WHERE id = %s", (eid,))
     return jsonify({"ok": True})
 

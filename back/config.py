@@ -56,9 +56,9 @@ WAKE_TOTAL_WAIT_MS = _prj_int("WAKE_TOTAL_WAIT_MS", 185000)  # total budget (~3 
 WAKE_PROBE_PAUSE_MS = _prj_int("WAKE_PROBE_PAUSE_MS", 60000)  # silent pause between probes
 WAKE_CHECK_TIMEOUT_MS = _prj_int("WAKE_CHECK_TIMEOUT_MS", 10000)  # per-probe timeout
 
-# feat thru feature (backend-thru slot): true = register the /thru pass-through
-# blueprint (vendored thru.py). Off/unset = the endpoint does not exist.
-FEAT_THRU = os.environ.get("FEAT_THRU", "").strip().lower() == "true"
+# feat features mount via the backend-slots loader (features/loader.py) reading
+# FEAT_<ID>_SLOT / _VERSION / _MOUNT rows directly from the environment — the
+# app code no longer toggles features itself (FEAT_THRU flag retired with it).
 
 # feat host serving the web-component bundles for the '/' page (version-display badge).
 FEAT_URL = (os.environ.get("FEAT_URL") or "https://feat.twc1.net").rstrip("/")
@@ -77,5 +77,7 @@ DB_PASSWORD = os.environ.get("DB_PASSWORD") or os.environ.get("PRJ_DB_PASSWORD")
 
 # Bearer token gating GET/PUT /api/secrets (real secret values). Unset = the
 # secrets API answers 503 (secret values cannot be read back at all).
-NOY_SECRETS_TOKEN = (os.environ.get("NOY_SECRETS_TOKEN") or "").strip()
+# PRJ_SECRETS_TOKEN first: safe@web enforces the PRJ_ prefix on project_data
+# rows, so that is the name the row will arrive under in the deployed .env.
+NOY_SECRETS_TOKEN = (_prj("SECRETS_TOKEN") or os.environ.get("NOY_SECRETS_TOKEN") or "").strip()
 

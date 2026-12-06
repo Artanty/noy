@@ -94,6 +94,7 @@ thru_bp = Blueprint("thru", __name__)
 # explicit preflight route below (same URL, and the automatic handler wins the match)
 @thru_bp.route("/thru", methods=["GET", "POST"], provide_automatic_options=False)
 def thru():
+    """feat thru pass-through: perform a request to ?target= from this server's network."""
     if os.environ.get("THRU_DISABLED", "").strip().lower() == "true":
         return Response(json.dumps({"request": "error", "error": "thru disabled"}), status=503,
                         content_type="application/json")
@@ -178,11 +179,13 @@ def thru():
 # "thru-" + last path segment of the target URL (no host part — user's choice).
 @thru_bp.route("/thru/<label>", methods=["GET", "POST"], provide_automatic_options=False)
 def thru_labeled(label):
+    """thru pass-through with a display-only label (browser network consoles)."""
     return thru()
 
 
 @thru_bp.route("/thru", methods=["OPTIONS"])
 def thru_preflight():
+    """CORS preflight for /thru."""
     """Explicit CORS preflight (v2): echo the browser's requested headers back.
     Flask's automatic OPTIONS omits Access-Control-Allow-Headers, which kills any
     preflighted POST — the whole reason v2 exists."""
@@ -195,6 +198,7 @@ def thru_preflight():
 
 @thru_bp.route("/thru/<label>", methods=["OPTIONS"])
 def thru_labeled_preflight(label):
+    """CORS preflight for /thru/<label>."""
     # same preflight, one path deeper — a prefighted POST to /thru/<label> needs it
     return thru_preflight()
 
@@ -209,3 +213,16 @@ def _cors(resp: Response) -> Response:
     resp.headers.setdefault("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
     resp.headers.setdefault("Access-Control-Allow-Headers", "Content-Type")
     return resp
+
+
+# ── backend-slots loader entry (v4) ──────────────────────────────────────────
+# Same behavior as v3 (blueprint untouched above); v4 only adds the loader
+# shape so consumers mount thru from FEAT_THRU_SLOT=route instead of a manual
+# register_blueprint call. No FEAT_THRU flag — the SLOT row is the toggle.
+KIND = 'route'
+DEFAULT_MOUNT = '/'
+
+
+def register(app, settings):
+    """FEAT_THRU_SLOT=route → blueprint at root (mount override honored)."""
+    app.register_blueprint(thru_bp, url_prefix=(settings.get('mount') or DEFAULT_MOUNT).rstrip('/') or None)

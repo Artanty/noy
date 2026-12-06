@@ -19,7 +19,6 @@ from config import (  # noqa: E402  (after load_dotenv)
     API_PREFIX,
     DB_DATABASE,
     DB_HOST,
-    FEAT_THRU,
     FEAT_URL,
     HOST,
     PORT,
@@ -61,13 +60,14 @@ class PrefixMiddleware:
 if API_PREFIX:
     app.wsgi_app = PrefixMiddleware(app.wsgi_app, API_PREFIX)
 
-# feat thru feature (backend-thru slot, vendored thru.py from
-# feat/back/features/thru/v3/py/): ONLY under FEAT_THRU=true does this app gain the
-# GET|POST /thru pass-through endpoint — the backend doesn't have it by itself.
-if FEAT_THRU:
-    from thru import thru_bp
+# feat backend-slots loader (vendored features/loader.py from
+# feat/back/features/loader/v4/py/): features mount from FEAT_<ID>_SLOT env
+# rows — thru (FEAT_THRU_SLOT=route → GET|POST /thru) and openapi
+# (FEAT_OPENAPI_SLOT=route → GET /openapi.json + /openapi/validate) today.
+# Local-first: vendored features/<id>/<id>.py; else fetched from FEAT_URL.
+from features.loader import mount_backend_features
 
-    app.register_blueprint(thru_bp)
+MOUNTED_FEATURES = mount_backend_features(app)
 
 # noy@web storage API (MySQL CRUD for collections/envs/secrets): mounted only
 # when DB rows are configured; db.migrate() creates the tables on boot.
@@ -101,6 +101,7 @@ def api_options(_any):
 
 @app.get("/healthz")
 def healthz():
+    """Liveness probe: 200 {"ok": true} when the service is up."""
     return jsonify({"ok": True, "wake_target": WAKE_TARGET})
 
 
@@ -119,6 +120,7 @@ def _version():
 
 @app.get("/version.json")
 def version_json():
+    """Version info: {"version", "project": "noy", "namespace": "back"}."""
     return jsonify({"version": _version(), "project": "noy", "namespace": "back"})
 
 
@@ -149,7 +151,8 @@ def index():
   <li><a href="{API_PREFIX}/healthz">{API_PREFIX}/healthz</a> — liveness</li>
   <li><a href="{API_PREFIX}/wake">{API_PREFIX}/wake</a> — wake PRJ_WAKE_TARGET (feat wake-up via {API_PREFIX}/make-wake-request)</li>
   <li>{API_PREFIX}/wake-and-call — wake ?target= then POST ?callback= (flow cold-safe deferral)</li>
-  <li><a href="{API_PREFIX}/thru">{API_PREFIX}/thru</a> — feat thru pass-through (FEAT_THRU={'on' if FEAT_THRU else 'off'})</li>
+  <li><a href="{API_PREFIX}/thru">{API_PREFIX}/thru</a> — feat thru pass-through ({'on' if 'thru' in MOUNTED_FEATURES else 'off'})</li>
+  <li><a href="{API_PREFIX}/openapi.json">{API_PREFIX}/openapi.json</a> — openapi feat ({'on' if 'openapi' in MOUNTED_FEATURES else 'off'})</li>
   <li>{API_PREFIX}/api — noy@web CRUD + secrets (MySQL storage {'on' if DB_HOST and DB_DATABASE else 'off'})</li>
 </ul>
 <script src="{FEAT_URL}/version-display/v4/js-web/"></script>

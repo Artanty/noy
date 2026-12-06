@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { ApiService } from '../services/api.service';
 import { DialogsService } from '../services/dialogs.service';
 import { NotifyService } from '../services/notify.service';
+import { OpenapiImportService } from '../services/openapi-import.service';
 import { StateService } from '../services/state.service';
 import { TransportService } from '../services/transport.service';
 import { ResponseState } from '../models';
@@ -26,6 +27,7 @@ import { Draft } from '../services/state.service';
           <a routerLink="/envs" class="mini" title="edit envs">⚙</a>
         </div>
         <button class="add" (click)="addCollection()">+ collection</button>
+        <button class="add" (click)="importOpenapi()" title="fetch {base}/openapi.json and build a collection">⇩ import (openapi)</button>
         @for (c of state.collections(); track c.id) {
           <div class="collection">
             <div class="coll-row">
@@ -176,6 +178,7 @@ export class Workspace {
   private readonly transport = inject(TransportService);
   private readonly notify = inject(NotifyService);
   private readonly dialogs = inject(DialogsService);
+  private readonly openapi = inject(OpenapiImportService);
 
   readonly tpl = '{{key}}'; // bound via [attr.placeholder] — a literal {{…}} in the template would parse as interpolation
   readonly tab = signal<'headers' | 'body'>('headers');
@@ -252,6 +255,20 @@ export class Workspace {
     if (!name?.trim()) return;
     await this.api.createCollection(name.trim()).catch((e) => this.notify.error(e.message));
     await this.state.refresh();
+  }
+
+  async importOpenapi() {
+    const base = await this.dialogs.prompt('import from OpenAPI — backend base URL', 'http://localhost:3211');
+    if (!base?.trim()) return;
+    try {
+      const report = await this.openapi.importFromUrl(base.trim());
+      await this.state.refresh();
+      const quality =
+        report.documented >= 0 ? ` (${report.documented}/${report.total} documented)` : '';
+      this.notify.success(`imported "${report.title}": ${report.total} requests${quality}`);
+    } catch (e) {
+      this.notify.error(e instanceof Error ? e.message : String(e));
+    }
   }
 
   async renameCollection(id: number, oldName: string) {
