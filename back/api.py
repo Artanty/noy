@@ -15,7 +15,7 @@ from config import NOY_SECRETS_TOKEN
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
 
-METHODS = ("GET", "POST")
+METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 
 
 def _json_body():
@@ -29,6 +29,12 @@ def _bad(msg, code=400):
 
 # ── collections ──────────────────────────────────────────────────────────────
 
+def _clean_source(data):
+    """Optional openapi-import origin URL (drives the sync feature)."""
+    source = (data.get("source") or "").strip()
+    return source or None
+
+
 @api_bp.get("/collections")
 def list_collections():
     """List all collections with their saved requests (ordered)."""
@@ -38,31 +44,51 @@ def list_collections():
     for row in reqs:
         by_col.setdefault(row["collection_id"], []).append(db.row_to_request(row))
     return jsonify([
-        {"id": c["id"], "name": c["name"], "pos": c["pos"], "requests": by_col.get(c["id"], [])}
+        {"id": c["id"], "name": c["name"], "pos": c["pos"], "source": c.get("source"),
+         "requests": by_col.get(c["id"], [])}
         for c in cols
     ])
 
 
 @api_bp.post("/collections")
 def create_collection():
-    """Create a collection: {"name"} → 201 {id, name, pos, requests: []}."""
+    """Create a collection: {"name", "source"?} → 201 {id, name, pos, source, requests: []}.
+    openapi-body: {"name": "my collection", "source": "https://feat.twc1.net"}
+    """
     data = _json_body() or {}
     name = (data.get("name") or "").strip()
     if not name:
         return _bad('"name" is required')
-    cid = db.execute("INSERT INTO collections (name, pos) VALUES (%s, %s)", (name, int(data.get("pos") or 0)))
-    return jsonify({"id": cid, "name": name, "pos": int(data.get("pos") or 0), "requests": []}), 201
+    pos = int(data.get("pos") or 0)
+    source = _clean_source(data)
+    cid = db.execute(
+        "INSERT INTO collections (name, pos, source) VALUES (%s, %s, %s)", (name, pos, source))
+    return jsonify({"id": cid, "name": name, "pos": pos, "source": source, "requests": []}), 201
 
 
 @api_bp.put("/collections/<int:cid>")
 def update_collection(cid):
-    """Rename a collection: {"name"} → 200 {id, name}."""
+    """Update a collection: {"name"} and/or {"source"} → 200 {id, name, source}."""
     data = _json_body() or {}
-    name = (data.get("name") or "").strip()
-    if not name:
-        return _bad('"name" is required')
-    db.execute("UPDATE collections SET name = %s WHERE id = %s", (name, cid))
-    return jsonify({"id": cid, "name": name})
+    sets, args = [], []
+    if "name" in data:
+        name = (data.get("name") or "").strip()
+        if not name:
+            return _bad('"name" is required')
+        sets.append("name = %s")
+        args.append(name)
+    if "source" in data:
+        source = _clean_source(data)
+        sets.append("source = %s")
+        args.append(source)
+    if not sets:
+        return _bad("nothing to update")
+    args.append(cid)
+    db.execute(f"UPDATE collections SET {', '.join(sets)} WHERE id = %s", tuple(args))
+    row = db.query("SELECT * FROM collections WHERE id = %s", (cid,), one=True)
+    if not row:
+        return _bad("collection not found", 404)
+    return jsonify({"id": row["id"], "name": row["name"], "source": row.get("source")})
 
 
 @api_bp.delete("/collections/<int:cid>")
@@ -83,7 +109,7 @@ def _clean_request(data, partial=False):
     if not partial or "method" in data:
         method = (data.get("method") or "GET").upper()
         if method not in METHODS:
-            return None, '"method" must be GET or POST'
+            return None, '"method" must be one of ' + ', '.join(METHODS)
         out["method"] = method
     if not partial or "url" in data:
         out["url"] = data.get("url") or ""
@@ -100,6 +126,9 @@ def _clean_request(data, partial=False):
             return None, '"headers" must be a list of {key, value}'
     if not partial or "body" in data:
         out["body"] = str(data.get("body") or "")
+    if not partial or "specName" in data:
+        spec_name = data.get("specName")
+        out["spec_name"] = spec_name.strip() if isinstance(spec_name, str) and spec_name.strip() else None
     if not partial or "pos" in data:
         out["pos"] = int(data.get("pos") or 0)
     return out, None
@@ -115,10 +144,10 @@ def create_request(cid):
     if err:
         return _bad(err)
     rid = db.execute(
-        "INSERT INTO http_requests (collection_id, name, method, url, headers, body, pos)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO http_requests (collection_id, name, method, url, headers, body, pos, spec_name)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
         (cid, clean["name"], clean["method"], clean["url"],
-         json.dumps(clean["headers"]), clean["body"], clean["pos"]),
+         json.dumps(clean["headers"]), clean["body"], clean["pos"], clean.get("spec_name")),
     )
     row = db.query("SELECT * FROM http_requests WHERE id = %s", (rid,), one=True)
     return jsonify(db.row_to_request(row)), 201
@@ -134,7 +163,7 @@ def update_request(rid):
     if not clean:
         return _bad("nothing to update")
     sets, args = [], []
-    for col in ("name", "method", "url", "body", "pos"):
+    for col in ("name", "method", "url", "body", "pos", "spec_name"):
         if col in clean:
             sets.append(f"{col} = %s")
             args.append(clean[col])
@@ -259,7 +288,9 @@ def secrets_auth(view):
 @api_bp.get("/secrets")
 @secrets_auth
 def get_secrets():
-    """All secret values as { "<envId>:<key>": value } (bearer-token gated)."""
+    """All secret values as { "<envId>:<key>": value } (bearer-token gated).
+    openapi-auth: Authorization: Bearer {{secrets_token}}
+    """
     rows = db.query("SELECT env_id, `key`, value FROM env_vars WHERE is_secret = 1")
     return jsonify({f"{r['env_id']}:{r['key']}": r["value"] or "" for r in rows})
 

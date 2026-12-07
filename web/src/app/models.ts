@@ -3,7 +3,7 @@ export interface ReqHeader {
   value: string;
 }
 
-export type HttpMethod = 'GET' | 'POST';
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface SavedRequest {
   id: number;
@@ -14,12 +14,17 @@ export interface SavedRequest {
   headers: ReqHeader[];
   body: string;
   pos: number;
+  /** Spec summary as last imported/synced — distinguishes user renames
+   * (conflict) from backend renames (update) during sync. */
+  specName?: string | null;
 }
 
 export interface Collection {
   id: number;
   name: string;
   pos: number;
+  /** OpenAPI-import origin (backend base URL); set = sync is available. */
+  source?: string | null;
   requests: SavedRequest[];
 }
 

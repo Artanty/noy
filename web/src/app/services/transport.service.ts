@@ -16,7 +16,8 @@ export class TransportService {
     const headers = draft.headers
       .filter((h) => h.key.trim())
       .map((h) => ({ key: h.key, value: substitute(h.value, vars) }) as ReqHeader);
-    const body = draft.method === 'POST' ? substitute(draft.body, vars) : '';
+    const withBody = draft.method !== 'GET'; // POST/PUT/PATCH carry the body (DELETE ignores it)
+    const body = withBody ? substitute(draft.body, vars) : '';
     const started = performance.now();
     const via = this.settings.transport();
     try {
@@ -37,7 +38,7 @@ export class TransportService {
               headers: body
                 ? { ...headerRecord(headers), 'Content-Type': 'application/json' }
                 : headerRecord(headers),
-              body: draft.method === 'POST' ? body : undefined,
+              body: withBody && body ? body : undefined,
             });
       const text = await res.text();
       return {

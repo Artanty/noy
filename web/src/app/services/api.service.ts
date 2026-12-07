@@ -42,11 +42,14 @@ export class ApiService {
   listCollections() {
     return this.call<Collection[]>('/collections');
   }
-  createCollection(name: string) {
-    return this.call<Collection>('/collections', { method: 'POST', body: JSON.stringify({ name }) });
+  createCollection(name: string, source?: string) {
+    return this.call<Collection>('/collections', {
+      method: 'POST',
+      body: JSON.stringify(source ? { name, source } : { name }),
+    });
   }
-  renameCollection(id: number, name: string) {
-    return this.call<{ id: number }>(`/collections/${id}`, { method: 'PUT', body: JSON.stringify({ name }) });
+  updateCollection(id: number, body: { name?: string; source?: string | null }) {
+    return this.call<{ id: number }>(`/collections/${id}`, { method: 'PUT', body: JSON.stringify(body) });
   }
   deleteCollection(id: number) {
     return this.call(`/collections/${id}`, { method: 'DELETE' });

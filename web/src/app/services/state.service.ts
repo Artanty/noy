@@ -1,12 +1,12 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Collection, Env, ReqHeader, SavedRequest } from '../models';
+import { Collection, Env, HttpMethod, ReqHeader, SavedRequest } from '../models';
 import { ApiService } from './api.service';
 
 export interface Draft {
   id: number | null; // null = not saved yet
   collectionId: number | null;
   name: string;
-  method: 'GET' | 'POST';
+  method: HttpMethod;
   url: string;
   headers: ReqHeader[];
   body: string;
@@ -24,6 +24,8 @@ export class StateService {
   );
   readonly selectedId = signal<number | null>(null);
   readonly draft = signal<Draft>(emptyDraft());
+  /** true while a request is open for editing (selected OR newly started). */
+  readonly editing = signal(false);
 
   readonly currentEnv = computed(() =>
     this.envs().find((e) => e.id === this.currentEnvId()) ?? null,
@@ -54,6 +56,7 @@ export class StateService {
 
   select(r: SavedRequest | null) {
     this.selectedId.set(r?.id ?? null);
+    this.editing.set(r !== null);
     this.draft.set(
       r
         ? {
@@ -71,6 +74,7 @@ export class StateService {
 
   newRequest(collectionId: number | null = null) {
     this.selectedId.set(null);
+    this.editing.set(true);
     this.draft.set({ ...emptyDraft(), collectionId });
   }
 }

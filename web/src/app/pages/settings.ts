@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { ExportService } from '../services/export.service';
 import { NotifyService } from '../services/notify.service';
 import { Env } from '../models';
-import { SettingsService } from '../services/settings.service';
+import { SettingsService, DEFAULT_API_BASE } from '../services/settings.service';
 import { StateService } from '../services/state.service';
 
 @Component({
@@ -27,7 +27,7 @@ import { StateService } from '../services/state.service';
             (ngModelChange)="settings.setApiBase($event)"
           />
         </label>
-        <p class="hint">base of the noy Flask app — /api CRUD and (by default) /thru live under it.</p>
+        <p class="hint">base of the noy Flask app — /api CRUD and (by default) /thru live under it. Blank = the built-in default ({{ defaultBase }}).</p>
       </section>
 
       <section class="card">
@@ -89,6 +89,7 @@ import { StateService } from '../services/state.service';
 })
 export class SettingsPage {
   readonly settings = inject(SettingsService);
+  readonly defaultBase = DEFAULT_API_BASE;
   readonly state = inject(StateService);
   private readonly exporter = inject(ExportService);
   private readonly notify = inject(NotifyService);

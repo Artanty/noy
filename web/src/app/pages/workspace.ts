@@ -5,9 +5,10 @@ import { ApiService } from '../services/api.service';
 import { DialogsService } from '../services/dialogs.service';
 import { NotifyService } from '../services/notify.service';
 import { OpenapiImportService } from '../services/openapi-import.service';
+import { SyncRow, SyncService } from '../services/sync.service';
 import { StateService } from '../services/state.service';
 import { TransportService } from '../services/transport.service';
-import { ResponseState } from '../models';
+import { Collection, ResponseState } from '../models';
 import { Draft } from '../services/state.service';
 
 @Component({
@@ -33,6 +34,9 @@ import { Draft } from '../services/state.service';
             <div class="coll-row">
               <span class="coll-name" (dblclick)="renameCollection(c.id, c.name)">{{ c.name }}</span>
               <span class="row-actions">
+                @if (c.source) {
+                  <button class="mini" (click)="syncCollection(c)" title="sync against {{ c.source }}/openapi.json">⟳</button>
+                }
                 <button class="mini" (click)="addRequest(c.id)" title="add request">+</button>
                 <button class="mini" (click)="removeCollection(c.id)" title="delete collection">×</button>
               </span>
@@ -61,6 +65,9 @@ import { Draft } from '../services/state.service';
               <select [ngModel]="draft().method" (ngModelChange)="patch('method', $event)" class="method">
                 <option>GET</option>
                 <option>POST</option>
+                <option>PUT</option>
+                <option>PATCH</option>
+                <option>DELETE</option>
               </select>
               <input
                 class="url"
@@ -101,7 +108,7 @@ import { Draft } from '../services/state.service';
                 [attr.placeholder]="'JSON body (POST only), ' + tpl + ' resolves from the selected env'"
                 [ngModel]="draft().body"
                 (ngModelChange)="patch('body', $event)"
-                [disabled]="draft().method !== 'POST'"
+                [disabled]="draft().method === 'GET' || draft().method === 'DELETE'"
               ></textarea>
             }
           </div>
@@ -132,6 +139,42 @@ import { Draft } from '../services/state.service';
         }
       </main>
     </div>
+
+    <!-- sync diff modal -->
+    @if (syncRows(); as rows) {
+      <div class="sync-backdrop" (click)="syncRows.set(null)">
+        <div class="sync-modal" (click)="$event.stopPropagation()">
+          <h3>sync "{{ syncCollectionName() }}"</h3>
+          <p class="hint">against {{ syncSource() }}/openapi.json — matched by method + path</p>
+          @if (!rows.length) {
+            <p class="hint">✓ in sync — saved requests match the live spec.</p>
+          }
+          @for (row of rows; track row.key) {
+            <label class="sync-row" [class.conflict]="row.kind === 'conflict'">
+              <input
+                type="checkbox"
+                [ngModel]="row.checked"
+                (ngModelChange)="toggleSyncRow(row)"
+                [disabled]="row.kind === 'conflict'"
+              />
+              <span class="kind {{ row.kind }}">{{ row.kind }}</span>
+              <span class="sync-key">{{ row.key }}</span>
+              @if (row.kind === 'update' || row.kind === 'conflict') {
+                <span class="hint">“{{ row.saved?.name }}” → “{{ row.live?.name }}”</span>
+              }
+            </label>
+          }
+          @if (rows.length) {
+            <div class="row">
+              <button class="primary" (click)="applySync()" [disabled]="applying()">
+                {{ applying() ? '…' : 'Apply checked' }}
+              </button>
+              <button (click)="syncRows.set(null)">Close</button>
+            </div>
+          }
+        </div>
+      </div>
+    }
   `,
   styles: `
     .layout { display: grid; grid-template-columns: 250px 1fr; height: 100vh; }
@@ -170,6 +213,19 @@ import { Draft } from '../services/state.service';
     .link { background: none; border: none; color: #4d9fff; cursor: pointer; font: inherit; padding: 0; }
     .hint { font-size: 12px; }
     .empty { color: #666; }
+    .sync-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-start; justify-content: center; padding-top: 10vh; z-index: 1002; }
+    .sync-modal { background: #222; border: 1px solid #3a3a3a; border-radius: 8px; padding: 16px; width: min(680px, 92vw); max-height: 70vh; overflow-y: auto; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
+    .sync-modal h3 { margin: 0 0 4px; }
+    .sync-modal .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+    .sync-row { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid #2c2c2c; }
+    .sync-row.conflict { opacity: 0.7; }
+    .kind { font-size: 11px; min-width: 56px; }
+    .kind.add { color: #6fbf73; }
+    .kind.remove { color: #e06060; }
+    .kind.update { color: #4d9fff; }
+    .kind.conflict { color: #e2a33e; }
+    .sync-key { font-size: 12px; }
+    .primary { background: #2c4a6d; }
   `,
 })
 export class Workspace {
@@ -179,14 +235,21 @@ export class Workspace {
   private readonly notify = inject(NotifyService);
   private readonly dialogs = inject(DialogsService);
   private readonly openapi = inject(OpenapiImportService);
+  private readonly sync = inject(SyncService);
 
   readonly tpl = '{{key}}'; // bound via [attr.placeholder] — a literal {{…}} in the template would parse as interpolation
   readonly tab = signal<'headers' | 'body'>('headers');
   readonly response = signal<ResponseState | null>(null);
   readonly sending = signal(false);
+  readonly syncRows = signal<SyncRow[] | null>(null);
+  readonly syncCollectionRef = signal<Collection | null>(null);
+  readonly applying = signal(false);
+
+  readonly syncCollectionName = computed(() => this.syncCollectionRef()?.name ?? '');
+  readonly syncSource = computed(() => this.syncCollectionRef()?.source ?? '');
 
   readonly draft = this.state.draft;
-  readonly hasDraft = computed(() => this.draft().id !== null || this.draft().url !== '' || this.draft().name !== '');
+  readonly hasDraft = this.state.editing; // editor renders while a request is selected OR newly started
   readonly headerCount = computed(() => this.draft().headers.filter((h) => h.key.trim()).length);
 
   constructor() {
@@ -258,7 +321,7 @@ export class Workspace {
   }
 
   async importOpenapi() {
-    const base = await this.dialogs.prompt('import from OpenAPI — backend base URL', 'http://localhost:3211');
+    const base = await this.dialogs.prompt('import from OpenAPI — backend base URL', this.openapi.defaultBase);
     if (!base?.trim()) return;
     try {
       const report = await this.openapi.importFromUrl(base.trim());
@@ -271,10 +334,46 @@ export class Workspace {
     }
   }
 
+  async syncCollection(c: Collection) {
+    if (!c.source) return;
+    this.syncCollectionRef.set(c);
+    this.syncRows.set(null);
+    try {
+      this.syncRows.set(await this.sync.diff(c));
+    } catch (e) {
+      this.syncCollectionRef.set(null);
+      this.notify.error(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  toggleSyncRow(row: SyncRow) {
+    row.checked = !row.checked;
+    this.syncRows.update((rows) => (rows ? [...rows] : rows));
+  }
+
+  async applySync() {
+    const collection = this.syncCollectionRef();
+    const rows = this.syncRows();
+    if (!collection || !rows) return;
+    this.applying.set(true);
+    try {
+      const counts = await this.sync.apply(collection, rows);
+      await this.state.refresh();
+      this.syncRows.set(null);
+      this.syncCollectionRef.set(null);
+      const parts = Object.entries(counts).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
+      this.notify.success(parts.length ? `synced: ${parts.join(', ')}` : 'nothing to apply');
+    } catch (e) {
+      this.notify.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      this.applying.set(false);
+    }
+  }
+
   async renameCollection(id: number, oldName: string) {
     const name = await this.dialogs.prompt('rename collection', oldName);
     if (!name?.trim() || name === oldName) return;
-    await this.api.renameCollection(id, name.trim()).catch((e) => this.notify.error(e.message));
+    await this.api.updateCollection(id, { name: name.trim() }).catch((e) => this.notify.error(e.message));
     await this.state.refresh();
   }
 

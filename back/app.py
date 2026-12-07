@@ -101,7 +101,7 @@ def api_options(_any):
 
 @app.get("/healthz")
 def healthz():
-    """Liveness probe: 200 {"ok": true} when the service is up."""
+    """Liveness probe: 200 {ok: true} when this noy service is up."""
     return jsonify({"ok": True, "wake_target": WAKE_TARGET})
 
 
@@ -120,7 +120,7 @@ def _version():
 
 @app.get("/version.json")
 def version_json():
-    """Version info: {"version", "project": "noy", "namespace": "back"}."""
+    """Version info: {version, project: noy, namespace: back}."""
     return jsonify({"version": _version(), "project": "noy", "namespace": "back"})
 
 
@@ -163,7 +163,7 @@ def index():
 
 @app.get("/wake")
 def wake():
-    """Wake the render.com backend (env WAKE_TARGET, or a ?target= override) and wait
+    """Wake the configured render.com backend (or ?target= override) and wait
     until it is up. 200 {awake: true, attempts, elapsedMs, target} once awake;
     504 {awake: false, ...} if the budget (?maxWaitMs= override) runs out."""
     target = request.args.get("target") or WAKE_TARGET

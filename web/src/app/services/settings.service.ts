@@ -2,8 +2,10 @@ import { Injectable, computed, signal } from '@angular/core';
 
 export type Transport = 'thru' | 'web';
 
-/** Default noy backend (VDS prod, behind nginx /noy). Bare-IP host → plain http. */
-export const DEFAULT_API_BASE = 'http://188.225.26.46/noy';
+/** Default noy backend: build-time .env row NOY_API_URL (inlined by
+ * @ngx-env/builder — bracket notation is required for the inliner to see it),
+ * same pattern as safe@web. Bare-IP host → plain http. */
+export const DEFAULT_API_BASE = process.env['NOY_API_URL'] || 'http://188.225.26.46/noy';
 
 /** Runtime client settings — persisted in localStorage (secrets token in
  * sessionStorage only). The app is deployed to a separate origin from the
@@ -23,8 +25,15 @@ export class SettingsService {
   );
 
   setApiBase(v: string) {
-    this.apiBase.set(v);
-    localStorage.setItem('noy.apiBase', v);
+    // blank = revert to the baked .env default (remove the override, don't store '')
+    const value = v.trim();
+    if (value) {
+      this.apiBase.set(value);
+      localStorage.setItem('noy.apiBase', value);
+    } else {
+      this.apiBase.set(DEFAULT_API_BASE);
+      localStorage.removeItem('noy.apiBase');
+    }
   }
 
   setTransport(v: Transport) {

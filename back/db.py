@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS collections (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(190) NOT NULL,
   pos INT NOT NULL DEFAULT 0,
+  source VARCHAR(500) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
@@ -30,11 +31,12 @@ CREATE TABLE IF NOT EXISTS http_requests (
   id INT AUTO_INCREMENT PRIMARY KEY,
   collection_id INT NOT NULL,
   name VARCHAR(190) NOT NULL,
-  method ENUM('GET', 'POST') NOT NULL DEFAULT 'GET',
+  method ENUM('GET', 'POST', 'PUT', 'PATCH', 'DELETE') NOT NULL DEFAULT 'GET',
   url TEXT NOT NULL,
   headers JSON NULL,
   body MEDIUMTEXT NULL,
   pos INT NOT NULL DEFAULT 0,
+  spec_name VARCHAR(190) NULL,
   FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
@@ -126,13 +128,41 @@ def execute(sql, args=None):
     return _with_conn(lambda cur: (cur.execute(sql, args or ()), cur.lastrowid)[1])
 
 
+# Columns added after a table already existed in prod (MySQL has no
+# ADD COLUMN IF NOT EXISTS) — checked against information_schema, then ALTERed.
+ENSURED_COLUMNS = [
+    ("collections", "source", "VARCHAR(500) NULL"),  # openapi import origin, for sync
+    ("http_requests", "spec_name", "VARCHAR(190) NULL"),  # spec summary at import/sync time — distinguishes user renames (conflict) from backend renames (update)
+]
+
+# Enum widened after launch (import collapsed PUT/PATCH/DELETE to POST and sync
+# flagged the difference) — checked against the live COLUMN_TYPE, then MODIFYd.
+TARGET_METHOD_ENUM = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
+
 def migrate():
-    """Create tables on boot (idempotent)."""
+    """Create tables + ensure evolved columns on boot (idempotent)."""
     conn = _get_conn()
     try:
         with conn.cursor() as cur:
             for stmt in filter(str.strip, SCHEMA.split(";")):
                 cur.execute(stmt)
+            for table, column, ddl in ENSURED_COLUMNS:
+                cur.execute(
+                    "SELECT 1 FROM information_schema.columns"
+                    " WHERE table_schema = DATABASE() AND table_name = %s AND column_name = %s",
+                    (table, column),
+                )
+                if not cur.fetchone():
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+            cur.execute(
+                "SELECT column_type FROM information_schema.columns"
+                " WHERE table_schema = DATABASE() AND table_name = 'http_requests' AND column_name = 'method'"
+            )
+            row = cur.fetchone()
+            if row and "DELETE" not in row["column_type"].upper():
+                enum = "', '".join(TARGET_METHOD_ENUM)
+                cur.execute(f"ALTER TABLE http_requests MODIFY method ENUM('{enum}') NOT NULL DEFAULT 'GET'")
     finally:
         _put_conn(conn)
 
@@ -149,6 +179,7 @@ def row_to_request(row):
         "headers": json.loads(row["headers"]) if row["headers"] else [],
         "body": row["body"] or "",
         "pos": row["pos"],
+        "specName": row.get("spec_name"),
     }
 
 
