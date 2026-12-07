@@ -18,13 +18,22 @@ export interface ImportReport {
   title: string;
   total: number;
   documented: number;
+  /** env var the imported URLs reference, e.g. stat_back_base_url */
+  urlVar: string;
+}
+
+/** Env var name for a spec's base URL: title "stat@back" → stat_back_base_url
+ * (non-alnum → _, lowercase). Per-source vars let one env hold several backends. */
+export function urlVarForSpec(spec: OpenApiSpec): string {
+  const raw = spec.info?.title?.trim() || 'api';
+  return raw.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') + '_base_url';
 }
 
 /** Maps one spec operation to the noy@web request shape (shared by import and
- * sync — spec: feat/back/spec/openapi.md). URLs are {{base_url}}-relative so
- * the env switcher drives the target; x-noy-auth pre-creates the auth header
- * as a {{var}} template (secrets never travel in the spec). */
-export function specToRequest(method: string, path: string, op: OpenApiOperation | undefined): {
+ * sync — spec: feat/back/spec/openapi.md). URLs are {{<source>_base_url}}-
+ * relative so the env switcher drives the target; x-noy-auth pre-creates the
+ * auth header as a {{var}} template (secrets never travel in the spec). */
+export function specToRequest(method: string, path: string, op: OpenApiOperation | undefined, urlVar: string): {
   name: string;
   method: string;
   url: string;
@@ -38,7 +47,7 @@ export function specToRequest(method: string, path: string, op: OpenApiOperation
   return {
     name: specName,
     method: method.toUpperCase(),
-    url: `{{base_url}}${path}`,
+    url: `{{${urlVar}}}${path}`,
     headers: auth?.header ? [{ key: auth.header, value: auth.template }] : [],
     body: example === undefined ? '' : JSON.stringify(example, null, 2),
     specName,
@@ -80,10 +89,11 @@ export class OpenapiImportService {
     }
     const entries = specEntries(spec);
     const collection = await this.api.createCollection(spec.info?.title?.trim() || root, root);
+    const urlVar = urlVarForSpec(spec);
     for (const [method, path, op] of entries) {
-      await this.api.createRequest(collection.id, specToRequest(method, path, op));
+      await this.api.createRequest(collection.id, specToRequest(method, path, op, urlVar));
     }
-    return { title: collection.name, total: entries.length, documented };
+    return { title: collection.name, total: entries.length, documented, urlVar };
   }
 }
 

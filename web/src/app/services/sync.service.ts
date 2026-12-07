@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiService } from './api.service';
 import { Collection, HttpMethod, SavedRequest } from '../models';
-import { OpenApiSpec, specEntries, specToRequest } from './openapi-import.service';
+import { OpenApiSpec, specEntries, specToRequest, urlVarForSpec } from './openapi-import.service';
 
 export type SyncKind = 'add' | 'remove' | 'update' | 'conflict';
 
@@ -11,7 +11,7 @@ export interface SyncRow {
   method: HttpMethod;
   path: string;
   saved?: SavedRequest;
-  live?: { name: string; body: string; headers: { key: string; value: string }[] };
+  live?: { name: string; url: string; body: string; headers: { key: string; value: string }[] };
   /** pre-checked state: add/update default on, remove/conflict off */
   checked: boolean;
 }
@@ -29,13 +29,15 @@ export class SyncService {
   /** Diff saved collection vs live spec (no writes). */
   async diff(collection: Collection): Promise<SyncRow[]> {
     const spec: OpenApiSpec = await fetchableSpec(collection.source!);
+    const urlVar = urlVarForSpec(spec);
     const live = new Map<string, SyncRow['live'] & { method: string; path: string }>();
     for (const [method, path, op] of specEntries(spec)) {
-      const req = specToRequest(method, path, op);
+      const req = specToRequest(method, path, op, urlVar);
       live.set(rowKey(method, path), {
         method,
         path,
         name: req.name,
+        url: req.url,
         body: req.body,
         headers: req.headers,
       });
@@ -80,7 +82,7 @@ export class SyncService {
         await this.api.createRequest(collection.id, {
           name: row.live.name,
           method: row.method,
-          url: `{{base_url}}${row.path}`,
+          url: row.live.url,
           headers: row.live.headers,
           body: row.live.body,
           specName: row.live.name,
@@ -93,7 +95,7 @@ export class SyncService {
         await this.api.updateRequest(row.saved.id, {
           name: row.live.name,
           method: row.method,
-          url: `{{base_url}}${row.path}`,
+          url: row.live.url,
           headers: row.live.headers,
           body: row.live.body,
           specName: row.live.name,
@@ -110,9 +112,10 @@ function rowKey(method: string, path: string): string {
   return `${method.toUpperCase()} ${path}`;
 }
 
-/** Saved urls are "{{base_url}}<path>" — strip the placeholder prefix. */
+/** Saved urls are "{{<var>}}<path>" — strip ANY placeholder prefix (legacy
+ * collections used {{base_url}}, newer ones {{<title>_base_url}}). */
 function pathOf(r: SavedRequest): string {
-  return r.url.replace(/^\{\{base_url\}\}/, '');
+  return r.url.replace(/^\{\{[a-z0-9_]+\}\}/i, '');
 }
 
 function savedKey(r: SavedRequest): string {

@@ -1,6 +1,6 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService } from '../services/api.service';
 import { DialogsService } from '../services/dialogs.service';
 import { NotifyService } from '../services/notify.service';
@@ -8,7 +8,7 @@ import { OpenapiImportService } from '../services/openapi-import.service';
 import { SyncRow, SyncService } from '../services/sync.service';
 import { StateService } from '../services/state.service';
 import { TransportService } from '../services/transport.service';
-import { Collection, ResponseState } from '../models';
+import { Collection, ResponseState, SavedRequest } from '../models';
 import { Draft } from '../services/state.service';
 
 @Component({
@@ -27,8 +27,7 @@ import { Draft } from '../services/state.service';
           </select>
           <a routerLink="/envs" class="mini" title="edit envs">⚙</a>
         </div>
-        <button class="add" (click)="addCollection()">+ collection</button>
-        <button class="add" (click)="importOpenapi()" title="fetch {base}/openapi.json and build a collection">⇩ import (openapi)</button>
+        <button class="add" (click)="openNewModal()">＋ new</button>
         @for (c of state.collections(); track c.id) {
           <div class="collection">
             <div class="coll-row">
@@ -45,7 +44,7 @@ import { Draft } from '../services/state.service';
               <button
                 class="req"
                 [class.selected]="state.selectedId() === r.id"
-                (click)="state.select(r)"
+                (click)="openRequest(r)"
               >
                 <span class="mth" [class.post]="r.method === 'POST'">{{ r.method }}</span>
                 {{ r.name }}
@@ -175,6 +174,34 @@ import { Draft } from '../services/state.service';
         </div>
       </div>
     }
+
+    <!-- new modal: create | import (closes on Esc / Cancel only) -->
+    @if (newTab(); as tab) {
+      <div class="sync-backdrop">
+        <div class="sync-modal" (click)="$event.stopPropagation()">
+          <div class="tabs new-tabs">
+            <button [class.active]="tab === 'create'" (click)="newTab.set('create')">create</button>
+            <button [class.active]="tab === 'import'" (click)="newTab.set('import')">import</button>
+          </div>
+          @if (tab === 'create') {
+            <input placeholder="collection name" [value]="newCollName()" (input)="newCollName.set(inputValue($event))" (keydown.enter)="createFromModal()" />
+            <div class="row">
+              <button class="primary" (click)="createFromModal()" [disabled]="!newCollName().trim()">Create</button>
+              <button (click)="newTab.set(null)">Cancel</button>
+            </div>
+          } @else {
+            <input placeholder="backend base URL" [value]="importBase()" (input)="importBase.set(inputValue($event))" (keydown.enter)="importFromModal()" />
+            <p class="hint">fetches the backend's /openapi.json — the openapi feat must be mounted there</p>
+            <div class="row">
+              <button class="primary" (click)="importFromModal()" [disabled]="importing() || !importBase().trim()">
+                {{ importing() ? '…' : 'Import' }}
+              </button>
+              <button (click)="newTab.set(null)">Cancel</button>
+            </div>
+          }
+        </div>
+      </div>
+    }
   `,
   styles: `
     .layout { display: grid; grid-template-columns: 250px 1fr; height: 100vh; }
@@ -216,6 +243,7 @@ import { Draft } from '../services/state.service';
     .sync-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-start; justify-content: center; padding-top: 10vh; z-index: 1002; }
     .sync-modal { background: #222; border: 1px solid #3a3a3a; border-radius: 8px; padding: 16px; width: min(680px, 92vw); max-height: 70vh; overflow-y: auto; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
     .sync-modal h3 { margin: 0 0 4px; }
+    .sync-modal input { width: 100%; margin: 10px 0; }
     .sync-modal .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
     .sync-row { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid #2c2c2c; }
     .sync-row.conflict { opacity: 0.7; }
@@ -244,6 +272,12 @@ export class Workspace {
   readonly syncRows = signal<SyncRow[] | null>(null);
   readonly syncCollectionRef = signal<Collection | null>(null);
   readonly applying = signal(false);
+  readonly newTab = signal<'create' | 'import' | null>(null);
+  readonly importing = signal(false);
+  readonly newCollName = signal('');
+  readonly importBase = signal('');
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
   readonly syncCollectionName = computed(() => this.syncCollectionRef()?.name ?? '');
   readonly syncSource = computed(() => this.syncCollectionRef()?.source ?? '');
@@ -253,7 +287,32 @@ export class Workspace {
   readonly headerCount = computed(() => this.draft().headers.filter((h) => h.key.trim()).length);
 
   constructor() {
-    this.state.refresh().catch((e) => this.notify.error(e.message));
+    this.state.refresh().then(() => this.applyRoute()).catch((e) => this.notify.error(e.message));
+    this.route.paramMap.subscribe(() => this.applyRoute());
+  }
+
+  /** /c/:cid/r/:rid → open that request; anything else → nothing open. */
+  private applyRoute() {
+    const rid = Number(this.route.snapshot.paramMap.get('rid'));
+    if (!rid) {
+      this.state.select(null);
+      return;
+    }
+    for (const c of this.state.collections()) {
+      const r = c.requests.find((x) => x.id === rid);
+      if (r) return this.state.select(r);
+    }
+    this.state.select(null); // unknown/deleted id → close the editor
+  }
+
+  openRequest(r: SavedRequest) {
+    this.response.set(null);
+    this.router.navigate(['/c', r.collectionId, 'r', r.id]);
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscape() {
+    if (this.newTab() !== null) this.newTab.set(null);
   }
 
   patch<K extends 'method' | 'url' | 'name' | 'body'>(key: K, value: Draft[K]) {
@@ -292,12 +351,14 @@ export class Workspace {
     try {
       if (d.id !== null) {
         await this.api.updateRequest(d.id, { name: d.name || d.url, method: d.method, url: d.url, headers: d.headers, body: d.body });
+        await this.state.refresh();
       } else {
         const collectionId = d.collectionId ?? this.state.collections()[0]?.id;
         if (!collectionId) return this.notify.error('create a collection first');
-        await this.api.createRequest(collectionId, { name: d.name || d.url, method: d.method, url: d.url, headers: d.headers, body: d.body });
+        const created = await this.api.createRequest(collectionId, { name: d.name || d.url, method: d.method, url: d.url, headers: d.headers, body: d.body });
+        await this.state.refresh();
+        this.router.navigate(['/c', collectionId, 'r', created.id]);
       }
-      await this.state.refresh();
       this.notify.success('request saved');
     } catch (e) {
       this.notify.error(e instanceof Error ? e.message : String(e));
@@ -309,28 +370,46 @@ export class Workspace {
     if (d.id === null) return;
     if (!(await this.dialogs.confirm(`delete "${d.name}"?`))) return;
     await this.api.deleteRequest(d.id).catch((e) => this.notify.error(e.message));
-    this.state.select(null);
+    await this.state.refresh();
+    this.router.navigate(['/c', d.collectionId]); // request route → its collection
+  }
+
+  /** "＋ new" modal — create | import tabs; closes on Esc/Cancel only. */
+  inputValue(ev: Event): string {
+    return (ev.target as HTMLInputElement).value;
+  }
+
+  openNewModal() {
+    this.newCollName.set('');
+    this.importBase.set(this.openapi.defaultBase);
+    this.newTab.set('create');
+  }
+
+  async createFromModal() {
+    const name = this.newCollName().trim();
+    if (!name) return;
+    this.newTab.set(null);
+    await this.api.createCollection(name).catch((e) => this.notify.error(e.message));
     await this.state.refresh();
   }
 
-  async addCollection() {
-    const name = await this.dialogs.prompt('new collection name');
-    if (!name?.trim()) return;
-    await this.api.createCollection(name.trim()).catch((e) => this.notify.error(e.message));
-    await this.state.refresh();
-  }
-
-  async importOpenapi() {
-    const base = await this.dialogs.prompt('import from OpenAPI — backend base URL', this.openapi.defaultBase);
-    if (!base?.trim()) return;
+  async importFromModal() {
+    const base = this.importBase().trim();
+    if (!base) return;
+    this.importing.set(true);
     try {
-      const report = await this.openapi.importFromUrl(base.trim());
+      const report = await this.openapi.importFromUrl(base);
       await this.state.refresh();
       const quality =
         report.documented >= 0 ? ` (${report.documented}/${report.total} documented)` : '';
-      this.notify.success(`imported "${report.title}": ${report.total} requests${quality}`);
+      this.notify.success(
+        `imported "${report.title}": ${report.total} requests${quality} — add env var ${report.urlVar}`,
+      );
+      this.newTab.set(null);
     } catch (e) {
       this.notify.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      this.importing.set(false);
     }
   }
 
@@ -379,8 +458,10 @@ export class Workspace {
 
   async removeCollection(id: number) {
     if (!(await this.dialogs.confirm('delete collection and all its requests?'))) return;
+    const openBelongsToIt = this.state.selected()?.collectionId === id;
     await this.api.deleteCollection(id).catch((e) => this.notify.error(e.message));
     await this.state.refresh();
+    if (openBelongsToIt) this.router.navigate(['/']); // close its opened request
   }
 
   addRequest(collectionId: number) {

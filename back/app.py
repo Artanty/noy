@@ -31,6 +31,10 @@ from wake import wake_server  # noqa: E402
 
 app = Flask(__name__)
 
+# openapi feat v2 reads this for the spec's info.title (import names it the
+# collection + derives the per-source env var, e.g. noy_back_base_url)
+app.config['OPENAPI_TITLE'] = 'noy@back'
+
 
 class PrefixMiddleware:
     """Strip HST_API_PREFIX (e.g. '/noy' behind VDS nginx) from incoming PATH_INFO."""

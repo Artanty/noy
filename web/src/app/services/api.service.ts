@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { Collection, Env, EnvVar } from '../models';
+import { Collection, Env, EnvVar, SavedRequest } from '../models';
 import { SettingsService } from './settings.service';
 
 /** Thin fetch wrapper over the noy /api CRUD. Plain fetch (not HttpClient):
@@ -57,7 +57,7 @@ export class ApiService {
 
   // requests
   createRequest(collectionId: number, body: object) {
-    return this.call<never>(`/collections/${collectionId}/requests`, {
+    return this.call<SavedRequest>(`/collections/${collectionId}/requests`, {
       method: 'POST',
       body: JSON.stringify(body),
     });
