@@ -45,14 +45,21 @@ CREATE TABLE IF NOT EXISTS envs (
   name VARCHAR(50) NOT NULL UNIQUE
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS projects (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(190) NOT NULL UNIQUE
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS env_vars (
   id INT AUTO_INCREMENT PRIMARY KEY,
   env_id INT NOT NULL,
   `key` VARCHAR(190) NOT NULL,
   value TEXT NULL,
   is_secret TINYINT(1) NOT NULL DEFAULT 0,
+  project_id INT NULL,
   UNIQUE KEY uq_env_key (env_id, `key`),
-  FOREIGN KEY (env_id) REFERENCES envs(id) ON DELETE CASCADE
+  FOREIGN KEY (env_id) REFERENCES envs(id) ON DELETE CASCADE,
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 """
 
@@ -133,6 +140,7 @@ def execute(sql, args=None):
 ENSURED_COLUMNS = [
     ("collections", "source", "VARCHAR(500) NULL"),  # openapi import origin, for sync
     ("http_requests", "spec_name", "VARCHAR(190) NULL"),  # spec summary at import/sync time — distinguishes user renames (conflict) from backend renames (update)
+    ("env_vars", "project_id", "INT NULL"),  # var ownership: NULL = 'any'; FK added below (MODIFY can't add it)
 ]
 
 # Enum widened after launch (import collapsed PUT/PATCH/DELETE to POST and sync
@@ -163,6 +171,17 @@ def migrate():
             if row and "DELETE" not in row["column_type"].upper():
                 enum = "', '".join(TARGET_METHOD_ENUM)
                 cur.execute(f"ALTER TABLE http_requests MODIFY method ENUM('{enum}') NOT NULL DEFAULT 'GET'")
+            # env_vars.project_id FK (ADD COLUMN ensure above can't attach it)
+            cur.execute(
+                "SELECT 1 FROM information_schema.key_column_usage"
+                " WHERE table_schema = DATABASE() AND table_name = 'env_vars' AND column_name = 'project_id'"
+                " AND referenced_table_name IS NOT NULL"
+            )
+            if not cur.fetchone():
+                cur.execute(
+                    "ALTER TABLE env_vars ADD CONSTRAINT fk_env_vars_project"
+                    " FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL"
+                )
     finally:
         _put_conn(conn)
 
@@ -184,7 +203,13 @@ def row_to_request(row):
 
 
 def row_to_env_var(row):
-    out = {"id": row["id"], "envId": row["env_id"], "key": row["key"], "isSecret": bool(row["is_secret"])}
+    out = {
+        "id": row["id"],
+        "envId": row["env_id"],
+        "key": row["key"],
+        "isSecret": bool(row["is_secret"]),
+        "projectId": row.get("project_id"),  # None = 'any'
+    }
     if out["isSecret"]:
         out["value"] = None  # real value lives behind /api/secrets only
         out["secret"] = True

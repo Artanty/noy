@@ -238,36 +238,86 @@ def put_env_vars(eid):
     ONLY here on write; reads (GET /api/envs) redact them. Write of a secret
     value does not require the token — the browser UI holds the token only to
     READ secrets back; a compromise of write access cannot leak existing
-    secrets. (Reads of values are the sensitive direction.)"""
+    secrets. (Reads of values are the sensitive direction.) Rows may carry
+    projectId (null/'any' = no project; deleting a project SET NULLs its vars)."""
     if not db.query("SELECT id FROM envs WHERE id = %s", (eid,), one=True):
         return _bad("env not found", 404)
     data = _json_body() or {}
     rows = data.get("vars")
     if not isinstance(rows, list):
         return _bad('"vars" must be a list')
+    project_ids = {p["id"] for p in db.query("SELECT id FROM projects")}
     clean = []
     for r in rows:
         if not isinstance(r, dict) or not isinstance(r.get("key"), str) or not r["key"].strip():
             return _bad('each var needs a string "key"')
         value = r.get("value")
+        project_id = r.get("projectId")
+        if project_id is not None and project_id not in project_ids:
+            return _bad(f'unknown projectId {project_id}')
         # value=null on a secret row = "unchanged" (GET /api/envs redacts secrets,
         # so the UI round-trips null for untouched secret inputs) - keep the
         # stored value instead of blanking it.
-        clean.append((r["key"].strip(), value if isinstance(value, str) else None, 1 if r.get("isSecret") else 0))
+        clean.append((r["key"].strip(), value if isinstance(value, str) else None,
+                      1 if r.get("isSecret") else 0, project_id))
     old_secret_values = {r["key"]: r["value"] for r in db.query(
         "SELECT `key`, value FROM env_vars WHERE env_id = %s AND is_secret = 1", (eid,))}
     db.execute("DELETE FROM env_vars WHERE env_id = %s", (eid,))
-    for key, value, is_secret in clean:
+    for key, value, is_secret, project_id in clean:
         if value is None:
             value = old_secret_values.get(key, "") if is_secret else ""
         db.execute(
-            "INSERT INTO env_vars (env_id, `key`, value, is_secret) VALUES (%s, %s, %s, %s)",
-            (eid, key, value, is_secret),
+            "INSERT INTO env_vars (env_id, `key`, value, is_secret, project_id) VALUES (%s, %s, %s, %s, %s)",
+            (eid, key, value, is_secret, project_id),
         )
     env = db.query("SELECT * FROM envs WHERE id = %s", (eid,), one=True)
     env["vars"] = [db.row_to_env_var(v) for v in db.query(
         "SELECT * FROM env_vars WHERE env_id = %s ORDER BY `key`", (eid,))]
     return jsonify({"id": env["id"], "name": env["name"], "vars": env["vars"]})
+
+
+# ── projects ─────────────────────────────────────────────────────────────────
+
+@api_bp.get("/projects")
+def list_projects():
+    """List projects → [{id, name}] (vars reference them via projectId)."""
+    return jsonify([{"id": p["id"], "name": p["name"]}
+                    for p in db.query("SELECT * FROM projects ORDER BY name")])
+
+
+@api_bp.post("/projects")
+def create_project():
+    """Create a project: {"name"} → 201 {id, name}."""
+    data = _json_body() or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return _bad('"name" is required')
+    try:
+        pid = db.execute("INSERT INTO projects (name) VALUES (%s)", (name,))
+    except Exception:
+        return _bad("project already exists", 409)
+    return jsonify({"id": pid, "name": name}), 201
+
+
+@api_bp.put("/projects/<int:pid>")
+def update_project(pid):
+    """Rename a project: {"name"} → 200 {id, name}."""
+    data = _json_body() or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return _bad('"name" is required')
+    try:
+        db.execute("UPDATE projects SET name = %s WHERE id = %s", (name, pid))
+    except Exception:
+        return _bad("project already exists", 409)
+    return jsonify({"id": pid, "name": name})
+
+
+@api_bp.delete("/projects/<int:pid>")
+def delete_project(pid):
+    """Delete a project (its vars fall back to 'any' via ON DELETE SET NULL)."""
+    db.execute("DELETE FROM projects WHERE id = %s", (pid,))
+    return jsonify({"ok": True})
 
 
 # ── secrets (stronger auth) ──────────────────────────────────────────────────
