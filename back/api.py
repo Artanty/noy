@@ -131,6 +131,14 @@ def _clean_request(data, partial=False):
         out["spec_name"] = spec_name.strip() if isinstance(spec_name, str) and spec_name.strip() else None
     if not partial or "pos" in data:
         out["pos"] = int(data.get("pos") or 0)
+    if partial and "collectionId" in data and data["collectionId"] is not None:
+        try:
+            cid = int(data["collectionId"])
+        except (TypeError, ValueError):
+            return None, '"collectionId" must be an integer'
+        if not db.query("SELECT id FROM collections WHERE id = %s", (cid,), one=True):
+            return None, "collection not found"
+        out["collection_id"] = cid
     return out, None
 
 
@@ -155,7 +163,7 @@ def create_request(cid):
 
 @api_bp.put("/requests/<int:rid>")
 def update_request(rid):
-    """Partial-update a saved request (any of name/method/url/headers/body) → 200 row."""
+    """Partial-update a saved request (any of collectionId/name/method/url/headers/body) → 200 row."""
     data = _json_body() or {}
     clean, err = _clean_request(data, partial=True)
     if err:
@@ -163,7 +171,7 @@ def update_request(rid):
     if not clean:
         return _bad("nothing to update")
     sets, args = [], []
-    for col in ("name", "method", "url", "body", "pos", "spec_name"):
+    for col in ("collection_id", "name", "method", "url", "body", "pos", "spec_name"):
         if col in clean:
             sets.append(f"{col} = %s")
             args.append(clean[col])

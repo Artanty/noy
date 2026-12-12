@@ -1,4 +1,4 @@
-import { Component, HostListener, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, HostListener, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ApiService } from '../services/api.service';
@@ -10,12 +10,22 @@ import { StateService } from '../services/state.service';
 import { TransportService } from '../services/transport.service';
 import { Collection, ResponseState, SavedRequest } from '../models';
 import { Draft } from '../services/state.service';
+import { FeatureSlotComponent } from '../features/feature-slot.component';
 
 @Component({
   selector: 'app-workspace',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, FeatureSlotComponent],
   template: `
-    <div class="layout">
+    <div class="layout" [style.--sidebar-w.px]="sidebarWidth()" [class.resizing]="resizing()">
+      <a routerLink="/settings" class="settings-link" title="settings" aria-label="settings">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </a>
+      <!-- feature-slot: rows in features/features.config.ts light this up -->
+      <feat-slot slot="workspace-header" />
+
       <!-- sidebar: collections + env switcher -->
       <aside class="sidebar">
         <div class="side-head">
@@ -25,36 +35,43 @@ import { Draft } from '../services/state.service';
               <option [ngValue]="e.id">{{ e.name }}</option>
             }
           </select>
-          <a routerLink="/envs" class="mini" title="edit envs">⚙</a>
         </div>
         <button class="add" (click)="openNewModal()">＋ new</button>
         @for (c of state.collections(); track c.id) {
           <div class="collection">
             <div class="coll-row">
-              <span class="coll-name" (dblclick)="renameCollection(c.id, c.name)">{{ c.name }}</span>
+              <span class="coll-name" (click)="toggleCollapsed(c.id)" (dblclick)="renameCollection(c.id, c.name)" title="click to collapse, double-click to rename">{{ c.name }}</span>
               <span class="row-actions">
                 @if (c.source) {
-                  <button class="mini" (click)="syncCollection(c)" title="sync against {{ c.source }}/openapi.json">⟳</button>
+                  <span class="coll-icon" role="button" tabindex="0" (click)="syncCollection(c)" (keydown.enter)="syncCollection(c)" title="sync against {{ c.source }}/openapi.json">⟳</span>
                 }
-                <button class="mini" (click)="addRequest(c.id)" title="add request">+</button>
-                <button class="mini" (click)="removeCollection(c.id)" title="delete collection">×</button>
+                <span class="coll-icon" role="button" tabindex="0" (click)="addRequest(c.id)" (keydown.enter)="addRequest(c.id)" title="add request">+</span>
+                <span class="coll-icon danger" role="button" tabindex="0" (click)="removeCollection(c.id)" (keydown.enter)="removeCollection(c.id)" title="delete collection">×</span>
               </span>
             </div>
-            @for (r of c.requests; track r.id) {
-              <button
-                class="req"
+            @if (!collapsed().has(c.id)) {
+              @for (r of c.requests; track r.id) {
+                <button
+                  class="req"
                 [class.selected]="state.selectedId() === r.id"
                 (click)="openRequest(r)"
               >
-                <span class="mth" [class.post]="r.method === 'POST'">{{ r.method }}</span>
+                <span class="mth" [class.post]="r.method === 'POST'" [class.del]="r.method === 'DELETE'">{{ r.method === 'DELETE' ? 'DEL' : r.method }}</span>
                 {{ r.name }}
               </button>
+              }
             }
           </div>
         } @empty {
           <p class="empty">no collections yet</p>
         }
       </aside>
+      <div
+        class="resize-handle"
+        (pointerdown)="startResize($event)"
+        (dblclick)="resetSidebarWidth()"
+        title="drag to resize sidebar (double-click to reset)"
+      ></div>
 
       <!-- main: editor + response -->
       <main class="main">
@@ -80,17 +97,27 @@ import { Draft } from '../services/state.service';
               <button class="save" (click)="save()" [disabled]="!draft().url">Save</button>
             </div>
             <div class="tabs">
-              <button [class.active]="tab() === 'headers'" (click)="tab.set('headers')">
+              <button [class.active]="showHeaders()" (click)="showHeaders.set(!showHeaders())">
                 Headers @if (headerCount()) { <em> ({{ headerCount() }})</em> }
               </button>
-              <button [class.active]="tab() === 'body'" (click)="tab.set('body')">Body</button>
+              <button [class.active]="showBody()" (click)="showBody.set(!showBody())">Body</button>
               <span class="spacer"></span>
+              <select
+                class="coll-select"
+                title="collection"
+                [ngModel]="selectedCollectionId()"
+                (ngModelChange)="patch('collectionId', $event)"
+              >
+                @for (c of state.collections(); track c.id) {
+                  <option [ngValue]="c.id">{{ c.name }}</option>
+                }
+              </select>
               <input class="name" placeholder="request name" [ngModel]="draft().name" (ngModelChange)="patch('name', $event)" />
               @if (draft().id !== null) {
                 <button class="mini danger" (click)="removeRequest()">delete</button>
               }
             </div>
-            @if (tab() === 'headers') {
+            @if (showHeaders()) {
               <div class="headers">
                 @for (h of draft().headers; track $index; let i = $index) {
                   <div class="hrow">
@@ -101,7 +128,8 @@ import { Draft } from '../services/state.service';
                 }
                 <button class="add" (click)="addHeader()">+ header</button>
               </div>
-            } @else {
+            }
+            @if (showBody()) {
               <textarea
                 class="body"
                 [attr.placeholder]="'JSON body (POST only), ' + tpl + ' resolves from the selected env'"
@@ -204,27 +232,41 @@ import { Draft } from '../services/state.service';
     }
   `,
   styles: `
-    .layout { display: grid; grid-template-columns: 250px 1fr; height: 100vh; }
-    .sidebar { border-right: 1px solid #2c2c2c; padding: 10px; overflow-y: auto; background: #181818; }
+    .layout { position: relative; display: grid; grid-template-columns: var(--sidebar-w, 250px) 1fr; height: 100vh; }
+    .layout.resizing { user-select: none; cursor: col-resize; }
+    .settings-link { position: absolute; top: 14px; right: 12px; width: 21px; height: 21px; display: inline-flex; align-items: center; justify-content: center; color: #999; z-index: 10; }
+    .settings-link:hover { color: #fff; }
+    .settings-link svg { width: 21px; height: 21px; display: block; }
+    .sidebar { border-right: 1px solid #2c2c2c; padding: 10px; overflow-y: auto; background: #181818; min-width: 0; }
+    .resize-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--sidebar-w, 250px) - 3px); width: 6px; cursor: col-resize; z-index: 5; }
+    .resize-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background 0.12s; }
+    .resize-handle:hover::after, .layout.resizing .resize-handle::after { background: #4d9fff; }
     .side-head { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
-    .env-select { flex: 1; }
+    .env-select { flex: 1; min-width: 0; }
     .collection { margin: 10px 0 4px; }
-    .coll-row { display: flex; justify-content: space-between; align-items: center; }
-    .coll-name { font-weight: 600; }
-    .req { display: block; width: 100%; text-align: left; padding: 4px 6px; margin: 2px 0; background: none; border: none; color: inherit; font: inherit; cursor: pointer; border-radius: 4px; }
+    .coll-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .coll-name { font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .coll-name:hover { color: #fff; }
+    .row-actions { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .coll-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 19px; line-height: 1; color: #999; cursor: pointer; user-select: none; }
+    .coll-icon:hover { color: #fff; }
+    .coll-icon.danger:hover { color: #e06060; }
+    .req { display: block; width: 100%; text-align: left; padding: 4px 6px; margin: 2px 0; background: none; border: none; color: inherit; font: inherit; cursor: pointer; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .req:hover { background: #242424; }
     .req.selected { background: #2c3a4d; }
     .mth { font-size: 10px; color: #6fbf73; margin-right: 6px; }
     .mth.post { color: #e2a33e; }
-    .main { display: flex; flex-direction: column; overflow: hidden; }
+    .mth.del { color: #e06060; }
+    .main { display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
     .editor { padding: 10px; border-bottom: 1px solid #2c2c2c; }
-    .url-bar { display: flex; gap: 6px; margin-bottom: 8px; }
+    .url-bar { display: flex; gap: 6px; margin-bottom: 8px; padding-right: 34px; }
     .url { flex: 1; }
     .send { background: #3d6b3d; border-color: #4d8a4d; }
     .save { background: #2c2c2c; }
     .tabs { display: flex; gap: 4px; align-items: center; margin-bottom: 8px; }
     .tabs button.active { background: #2c3a4d; }
     .spacer { flex: 1; }
+    .coll-select { max-width: 180px; }
     .name { width: 180px; }
     .hrow { display: grid; grid-template-columns: 1fr 2fr auto; gap: 6px; margin: 4px 0; }
     .body { width: 100%; min-height: 140px; resize: vertical; font: inherit; }
@@ -265,8 +307,37 @@ export class Workspace {
   private readonly openapi = inject(OpenapiImportService);
   private readonly sync = inject(SyncService);
 
+  private static readonly COLLAPSED_STORAGE_KEY = 'noy.collapsedCollections';
+
   readonly tpl = '{{key}}'; // bound via [attr.placeholder] — a literal {{…}} in the template would parse as interpolation
-  readonly tab = signal<'headers' | 'body'>('headers');
+  readonly collapsed = signal<Set<number>>(this.loadCollapsed());
+
+  private loadCollapsed(): Set<number> {
+    try {
+      const raw = JSON.parse(localStorage.getItem(Workspace.COLLAPSED_STORAGE_KEY) ?? '[]');
+      if (!Array.isArray(raw)) return new Set();
+      return new Set(raw.map(Number).filter(Number.isFinite));
+    } catch {
+      return new Set();
+    }
+  }
+
+  private saveCollapsed(set: Set<number>) {
+    localStorage.setItem(Workspace.COLLAPSED_STORAGE_KEY, JSON.stringify([...set]));
+  }
+
+  toggleCollapsed(id: number) {
+    this.collapsed.update((set) => {
+      const next = new Set(set);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      this.saveCollapsed(next);
+      return next;
+    });
+  }
+
+  readonly showHeaders = signal(true);
+  readonly showBody = signal(true);
   readonly response = signal<ResponseState | null>(null);
   readonly sending = signal(false);
   readonly syncRows = signal<SyncRow[] | null>(null);
@@ -278,6 +349,15 @@ export class Workspace {
   readonly importBase = signal('');
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly destroyRef = inject(DestroyRef);
+
+  private static readonly SIDEBAR_STORAGE_KEY = 'noy.sidebarWidth';
+  private static readonly SIDEBAR_DEFAULT = 250;
+  private static readonly SIDEBAR_MIN = 160;
+
+  readonly sidebarWidth = signal(this.loadSidebarWidth());
+  readonly resizing = signal(false);
+  private stopResizeListeners: (() => void) | null = null;
 
   readonly syncCollectionName = computed(() => this.syncCollectionRef()?.name ?? '');
   readonly syncSource = computed(() => this.syncCollectionRef()?.source ?? '');
@@ -285,10 +365,56 @@ export class Workspace {
   readonly draft = this.state.draft;
   readonly hasDraft = this.state.editing; // editor renders while a request is selected OR newly started
   readonly headerCount = computed(() => this.draft().headers.filter((h) => h.key.trim()).length);
+  readonly selectedCollectionId = computed(
+    () => this.draft().collectionId ?? this.state.collections()[0]?.id ?? null,
+  );
 
   constructor() {
     this.state.refresh().then(() => this.applyRoute()).catch((e) => this.notify.error(e.message));
     this.route.paramMap.subscribe(() => this.applyRoute());
+    this.destroyRef.onDestroy(() => this.stopResizeListeners?.());
+  }
+
+  private loadSidebarWidth(): number {
+    const saved = Number(localStorage.getItem(Workspace.SIDEBAR_STORAGE_KEY));
+    if (!Number.isFinite(saved) || saved < Workspace.SIDEBAR_MIN) return Workspace.SIDEBAR_DEFAULT;
+    return Math.min(saved, this.maxSidebarWidth());
+  }
+
+  private maxSidebarWidth(): number {
+    return Math.max(300, Math.floor(window.innerWidth * 0.6));
+  }
+
+  startResize(ev: PointerEvent) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    this.stopResizeListeners?.();
+    this.resizing.set(true);
+
+    const onMove = (e: PointerEvent) => {
+      const next = Math.min(this.maxSidebarWidth(), Math.max(Workspace.SIDEBAR_MIN, Math.round(e.clientX)));
+      this.sidebarWidth.set(next);
+    };
+    const onUp = () => {
+      this.resizing.set(false);
+      localStorage.setItem(Workspace.SIDEBAR_STORAGE_KEY, String(this.sidebarWidth()));
+      cleanup();
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      this.stopResizeListeners = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    this.stopResizeListeners = cleanup;
+  }
+
+  resetSidebarWidth() {
+    this.sidebarWidth.set(Workspace.SIDEBAR_DEFAULT);
+    localStorage.setItem(Workspace.SIDEBAR_STORAGE_KEY, String(Workspace.SIDEBAR_DEFAULT));
   }
 
   /** /c/:cid/r/:rid → open that request; anything else → nothing open. */
@@ -315,7 +441,7 @@ export class Workspace {
     if (this.newTab() !== null) this.newTab.set(null);
   }
 
-  patch<K extends 'method' | 'url' | 'name' | 'body'>(key: K, value: Draft[K]) {
+  patch<K extends 'method' | 'url' | 'name' | 'body' | 'collectionId'>(key: K, value: Draft[K]) {
     this.draft.update((d) => ({ ...d, [key]: value }));
   }
   patchHeader(i: number, key: 'key' | 'value', value: string) {
@@ -346,17 +472,48 @@ export class Workspace {
     this.sending.set(false);
   }
 
+  private expandCollection(id: number) {
+    if (!this.collapsed().has(id)) return;
+    this.collapsed.update((set) => {
+      const next = new Set(set);
+      next.delete(id);
+      this.saveCollapsed(next);
+      return next;
+    });
+  }
+
   async save() {
     const d = this.draft();
+    const collectionId = this.selectedCollectionId();
+    if (!collectionId) return this.notify.error('create a collection first');
+    const payload = {
+      name: d.name || d.url,
+      method: d.method,
+      url: d.url,
+      headers: d.headers,
+      body: d.body,
+    };
     try {
       if (d.id !== null) {
-        await this.api.updateRequest(d.id, { name: d.name || d.url, method: d.method, url: d.url, headers: d.headers, body: d.body });
-        await this.state.refresh();
+        const updated = await this.api.updateRequest(d.id, { ...payload, collectionId });
+        if (updated.collectionId !== collectionId) {
+          // fallback if backend doesn't support changing collectionId via PUT yet
+          const moved = await this.api.createRequest(collectionId, payload);
+          await this.api.deleteRequest(d.id);
+          await this.state.refresh();
+          this.expandCollection(collectionId);
+          this.router.navigate(['/c', collectionId, 'r', moved.id]);
+        } else {
+          await this.state.refresh();
+          this.expandCollection(collectionId);
+          if (Number(this.route.snapshot.paramMap.get('cid')) !== collectionId) {
+            this.router.navigate(['/c', collectionId, 'r', d.id]);
+          }
+        }
       } else {
-        const collectionId = d.collectionId ?? this.state.collections()[0]?.id;
-        if (!collectionId) return this.notify.error('create a collection first');
-        const created = await this.api.createRequest(collectionId, { name: d.name || d.url, method: d.method, url: d.url, headers: d.headers, body: d.body });
+        const created = await this.api.createRequest(collectionId, payload);
         await this.state.refresh();
+        this.expandCollection(collectionId);
         this.router.navigate(['/c', collectionId, 'r', created.id]);
       }
       this.notify.success('request saved');
@@ -460,6 +617,14 @@ export class Workspace {
     if (!(await this.dialogs.confirm('delete collection and all its requests?'))) return;
     const openBelongsToIt = this.state.selected()?.collectionId === id;
     await this.api.deleteCollection(id).catch((e) => this.notify.error(e.message));
+    if (this.collapsed().has(id)) {
+      this.collapsed.update((set) => {
+        const next = new Set(set);
+        next.delete(id);
+        this.saveCollapsed(next);
+        return next;
+      });
+    }
     await this.state.refresh();
     if (openBelongsToIt) this.router.navigate(['/']); // close its opened request
   }

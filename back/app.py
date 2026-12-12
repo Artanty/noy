@@ -66,8 +66,9 @@ if API_PREFIX:
 
 # feat backend-slots loader (vendored features/loader.py from
 # feat/back/features/loader/v4/py/): features mount from FEAT_<ID>_SLOT env
-# rows — thru (FEAT_THRU_SLOT=route → GET|POST /thru) and openapi
-# (FEAT_OPENAPI_SLOT=route → GET /openapi.json + /openapi/validate) today.
+# rows — thru (FEAT_THRU_SLOT=route → GET|POST /thru), openapi
+# (FEAT_OPENAPI_SLOT=route → GET /openapi.json + /openapi/validate), and
+# stat-event (FEAT_STAT_EVENT_SLOT=boot → RUNTIME_START boot report).
 # Local-first: vendored features/<id>/<id>.py; else fetched from FEAT_URL.
 from features.loader import mount_backend_features
 

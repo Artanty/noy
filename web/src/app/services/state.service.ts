@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Collection, Env, HttpMethod, ReqHeader, SavedRequest } from '../models';
+import { Collection, Env, HttpMethod, Project, ReqHeader, SavedRequest } from '../models';
 import { ApiService } from './api.service';
 
 export interface Draft {
@@ -19,6 +19,7 @@ export class StateService {
 
   readonly collections = signal<Collection[]>([]);
   readonly envs = signal<Env[]>([]);
+  readonly projects = signal<Project[]>([]);
   readonly currentEnvId = signal<number | null>(
     (Number(localStorage.getItem('noy.envId')) || null) || null,
   );
@@ -46,9 +47,14 @@ export class StateService {
   }
 
   async refresh() {
-    const [cols, envs] = await Promise.all([this.api.listCollections(), this.api.listEnvs()]);
+    const [cols, envs, projects] = await Promise.all([
+      this.api.listCollections(),
+      this.api.listEnvs(),
+      this.api.listProjects(),
+    ]);
     this.collections.set(cols);
     this.envs.set(envs);
+    this.projects.set(projects);
     if (this.currentEnvId() && !envs.some((e) => e.id === this.currentEnvId())) {
       this.setCurrentEnv(null);
     }

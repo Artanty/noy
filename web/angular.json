@@ -44,7 +44,7 @@
             "browser": "src/main.ts",
             "tsConfig": "tsconfig.app.json",
             "ngxEnv": {
-              "prefix": "^(NOY_API_URL)"
+              "prefix": "^(PRJ_NOY_API_URL|FEAT_URL|TAG_VERSION|COMMIT)"
             },
             "assets": [
               {

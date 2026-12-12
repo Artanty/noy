@@ -2,10 +2,10 @@ import { Injectable, computed, signal } from '@angular/core';
 
 export type Transport = 'thru' | 'web';
 
-/** Default noy backend: build-time .env row NOY_API_URL (inlined by
- * @ngx-env/builder — bracket notation is required for the inliner to see it),
- * same pattern as safe@web. Bare-IP host → plain http. */
-export const DEFAULT_API_BASE = process.env['NOY_API_URL'] || 'http://188.225.26.46/noy';
+/** Default noy backend: build-time .env row PRJ_NOY_API_URL (safe api v2
+ * naming; inlined by @ngx-env/builder — bracket notation is required for the
+ * inliner to see it), same pattern as safe@web. Bare-IP host → plain http. */
+export const DEFAULT_API_BASE = process.env['PRJ_NOY_API_URL'] || 'http://188.225.26.46/noy';
 
 /** Runtime client settings — persisted in localStorage (secrets token in
  * sessionStorage only). The app is deployed to a separate origin from the

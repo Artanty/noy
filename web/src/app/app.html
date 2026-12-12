@@ -1,2 +1,4 @@
 <router-outlet />
 <app-ui-overlay />
+<!-- feat version-display badge (pins itself bottom-right; silent on dev builds) -->
+<feat-slot slot="app-version" [attrs]="deployInfoAttrs" />

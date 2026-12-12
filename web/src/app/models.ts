@@ -33,6 +33,12 @@ export interface EnvVar {
   key: string;
   value: string | null; // null = secret value redacted server-side ("unchanged" on save)
   isSecret: boolean;
+  projectId?: number | null; // null = 'any'
+}
+
+export interface Project {
+  id: number;
+  name: string;
 }
 
 export interface Env {

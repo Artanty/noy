@@ -28,7 +28,7 @@ export class TransportService {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 target: url,
-                method: draft.method,
+                targetMethod: draft.method,
                 ...(headers.length ? { targetHeaders: headerRecord(headers) } : {}),
                 ...(body ? { targetBody: body } : {}),
               }),

@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { Collection, Env, EnvVar, SavedRequest } from '../models';
+import { Collection, Env, EnvVar, Project, SavedRequest } from '../models';
 import { SettingsService } from './settings.service';
 
 /** Thin fetch wrapper over the noy /api CRUD. Plain fetch (not HttpClient):
@@ -63,7 +63,7 @@ export class ApiService {
     });
   }
   updateRequest(id: number, body: object) {
-    return this.call<never>(`/requests/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+    return this.call<SavedRequest>(`/requests/${id}`, { method: 'PUT', body: JSON.stringify(body) });
   }
   deleteRequest(id: number) {
     return this.call(`/requests/${id}`, { method: 'DELETE' });
@@ -72,6 +72,20 @@ export class ApiService {
   // envs
   listEnvs() {
     return this.call<Env[]>('/envs');
+  }
+
+  // projects
+  listProjects() {
+    return this.call<Project[]>('/projects');
+  }
+  createProject(name: string) {
+    return this.call<Project>('/projects', { method: 'POST', body: JSON.stringify({ name }) });
+  }
+  updateProject(id: number, name: string) {
+    return this.call<{ id: number }>(`/projects/${id}`, { method: 'PUT', body: JSON.stringify({ name }) });
+  }
+  deleteProject(id: number) {
+    return this.call(`/projects/${id}`, { method: 'DELETE' });
   }
   createEnv(name: string) {
     return this.call<Env>('/envs', { method: 'POST', body: JSON.stringify({ name }) });
