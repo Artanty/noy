@@ -4,6 +4,7 @@ import { UiOverlay } from './ui/ui';
 import { FeatureSlotComponent } from './features/feature-slot.component';
 import { FEAT_URL } from './features/features.config';
 
+
 @Component({
   imports: [RouterOutlet, UiOverlay, FeatureSlotComponent],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
