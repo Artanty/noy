@@ -24,7 +24,7 @@ import { FeatureSlotComponent } from '../features/feature-slot.component';
         </svg>
       </a>
       <!-- feature-slot: rows in features/features.config.ts light this up -->
-      <feat-slot slot="workspace-header" />
+      <feat-slot slot="workspace-header" class="header-slot" />
 
       <!-- sidebar: collections + env switcher -->
       <aside class="sidebar">
@@ -237,6 +237,9 @@ import { FeatureSlotComponent } from '../features/feature-slot.component';
     .settings-link { position: absolute; top: 14px; right: 12px; width: 21px; height: 21px; display: inline-flex; align-items: center; justify-content: center; color: #999; z-index: 10; }
     .settings-link:hover { color: #fff; }
     .settings-link svg { width: 21px; height: 21px; display: block; }
+    /* out of the grid flow: an in-flow slot (even empty) is a grid item and
+       shoves the sidebar into the main column, main into the sidebar one */
+    .header-slot { position: absolute; top: 14px; right: 40px; z-index: 10; }
     .sidebar { border-right: 1px solid #2c2c2c; padding: 10px; overflow-y: auto; background: #181818; min-width: 0; }
     .resize-handle { position: absolute; top: 0; bottom: 0; left: calc(var(--sidebar-w, 250px) - 3px); width: 6px; cursor: col-resize; z-index: 5; }
     .resize-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background 0.12s; }
@@ -370,7 +373,13 @@ export class Workspace {
   );
 
   constructor() {
-    this.state.refresh().then(() => this.applyRoute()).catch((e) => this.notify.error(e.message));
+    this.state
+      .refresh()
+      // the user may have opened something while the data was loading — don't close it
+      .then(() => {
+        if (!this.state.editing()) this.applyRoute();
+      })
+      .catch((e) => this.notify.error(e.message));
     this.route.paramMap.subscribe(() => this.applyRoute());
     this.destroyRef.onDestroy(() => this.stopResizeListeners?.());
   }

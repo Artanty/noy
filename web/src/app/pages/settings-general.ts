@@ -16,7 +16,7 @@ import { StateService } from '../services/state.service';
       <label>
         noy backend URL
         <input
-          placeholder="http://188.225.26.46/noy"
+          [attr.placeholder]="defaultBase"
           [ngModel]="settings.apiBase()"
           (ngModelChange)="settings.setApiBase($event)"
         />
